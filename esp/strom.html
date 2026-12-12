@@ -8,13 +8,13 @@
 	:root {
 		--bg: #f6f7f9; --fg: #1c1f24; --muted: #6b7280; --card: #fff;
 		--border: #e3e6ea; --grid: #eceff3; --line: #2563eb; --fill: rgba(37,99,235,.12);
-		--ok: #15803d; --err: #b91c1c;
+		--ok: #15803d; --err: #b91c1c; --sel: #c2410c; --selfill: rgba(234,88,12,.13);
 	}
 	@media (prefers-color-scheme: dark) {
 		:root {
 			--bg: #121418; --fg: #e6e8eb; --muted: #9aa1ab; --card: #1b1e24;
 			--border: #2c313a; --grid: #262a32; --line: #60a5fa; --fill: rgba(96,165,250,.15);
-			--ok: #4ade80; --err: #f87171;
+			--ok: #4ade80; --err: #f87171; --sel: #fb923c; --selfill: rgba(251,146,60,.16);
 		}
 	}
 	* { box-sizing: border-box; }
@@ -42,7 +42,20 @@
 	}
 	.toolbar button.on { background: var(--line); border-color: var(--line); color: #fff; }
 	.toolbar .spacer { flex: 1; }
-	#chart { width: 100%; height: 320px; display: block; }
+	#chart { width: 100%; height: 320px; display: block; touch-action: pan-y; cursor: crosshair; user-select: none; -webkit-user-select: none; }
+	.hint { font-size: .8rem; color: var(--muted); margin-top: 6px; }
+	#selCard { margin-top: 12px; display: none; }
+	#selCard.show { display: block; }
+	#selCard .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+	#selCard .head b { font-size: .95rem; }
+	#selCard .tiles { margin-bottom: 0; }
+	#selCard .tile.main { border-color: var(--sel); }
+	#selCard .tile.main .v { color: var(--sel); }
+	#selWarn { font-size: .8rem; color: var(--err); margin-top: 8px; }
+	#clearSel {
+		font: inherit; font-size: .85rem; padding: 4px 10px; border-radius: 6px; cursor: pointer;
+		border: 1px solid var(--border); background: transparent; color: var(--fg);
+	}
 	#chart text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 	details { margin-top: 12px; font-size: .9rem; color: var(--muted); }
 	details input { font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); width: 100%; margin-top: 6px; }
@@ -74,6 +87,19 @@
 			<button id="pause">Pause</button>
 		</div>
 		<svg id="chart" role="img" aria-label="Leistung in Watt über die Zeit"></svg>
+		<div class="hint">Waagerecht über einen Bereich ziehen, um dessen Verbrauch zu messen.</div>
+	</section>
+
+	<section class="card" id="selCard">
+		<div class="head"><b id="selTitle">Auswahl</b><button id="clearSel">Auswahl löschen</button></div>
+		<div class="tiles">
+			<div class="tile main"><div class="k">Mehrverbrauch über Grundlast</div><div class="v"><span id="sExtra">–</span><span class="u">Wh</span></div></div>
+			<div class="tile"><div class="k">Spitze über Grundlast</div><div class="v"><span id="sPeak">–</span><span class="u">W</span></div></div>
+			<div class="tile"><div class="k">Grundlast</div><div class="v"><span id="sBase">–</span><span class="u">W</span></div></div>
+			<div class="tile"><div class="k">Gesamt im Bereich</div><div class="v"><span id="sTotal">–</span><span class="u">Wh</span></div></div>
+			<div class="tile"><div class="k">Zähler-Differenz</div><div class="v"><span id="sMeter">–</span><span class="u">Wh</span></div></div>
+		</div>
+		<div id="selWarn"></div>
 	</section>
 
 	<details>
@@ -96,6 +122,8 @@
 	let windowMs = 5 * 60 * 1000;
 	let paused = false;
 	let samples = [];   // { t: ms epoch, kwh: number, w: number }
+	let sel = null;     // { a: ms epoch, b: ms epoch } selected time range
+	let layout = null;  // last chart geometry, used to map pointer x back to time
 
 	// Restore URL and recent samples (best effort, per browser only)
 	try {
@@ -193,6 +221,7 @@
 		const t0 = now - windowMs;
 		const win = samples.filter((p) => p.t >= t0);
 		updateTiles(win);
+		showSelection();
 
 		const W = chart.clientWidth, H = chart.clientHeight;
 		const m = { l: 48, r: 10, t: 10, b: 24 };
@@ -210,6 +239,19 @@
 		const yMax = Math.ceil((maxW * 1.08) / step) * step || step;
 		const x = (t) => m.l + ((t - t0) / windowMs) * pw;
 		const y = (v) => m.t + ph - ((v - yMin) / (yMax - yMin)) * ph;
+		layout = { t0, left: m.l, pw };
+
+		// Selected range, drawn behind everything else
+		if (sel) {
+			const xa = Math.max(m.l, x(Math.min(sel.a, sel.b)));
+			const xb = Math.min(W - m.r, x(Math.max(sel.a, sel.b)));
+			if (xb > xa) {
+				const cSel = css.getPropertyValue("--sel"), cSelFill = css.getPropertyValue("--selfill");
+				el("rect", { x: xa, y: m.t, width: xb - xa, height: ph, fill: cSelFill }, chart);
+				el("line", { x1: xa, x2: xa, y1: m.t, y2: m.t + ph, stroke: cSel, "stroke-dasharray": "3 3" }, chart);
+				el("line", { x1: xb, x2: xb, y1: m.t, y2: m.t + ph, stroke: cSel, "stroke-dasharray": "3 3" }, chart);
+			}
+		}
 
 		// Horizontal grid + labels
 		for (let v = yMin; v <= yMax + 1e-9; v += step) {
@@ -250,6 +292,104 @@
 		const last = win[win.length - 1];
 		el("circle", { cx: x(last.t), cy: y(last.w), r: 3.5, fill: cLine }, chart);
 	}
+
+	const median = (arr) => {
+		const s = [...arr].sort((p, q) => p - q);
+		const k = s.length >> 1;
+		return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2;
+	};
+
+	// Energy in [a, b], split into baseline ("floor") and extra consumption on top of it.
+	// The floor is a straight line from the level at the start of the range to the level at its end,
+	// each taken as the median of the first/last few samples, so a drifting base load is handled too.
+	function analyze(a, b) {
+		const pts = samples.filter((p) => p.t >= a && p.t <= b);
+		if (pts.length < 4) return null;
+		const n = Math.min(3, Math.floor(pts.length / 3) || 1);
+		const first = pts[0], last = pts[pts.length - 1];
+		const w0 = median(pts.slice(0, n).map((p) => p.w));
+		const w1 = median(pts.slice(-n).map((p) => p.w));
+		const tm0 = pts[(n - 1) >> 1].t, tm1 = pts[pts.length - 1 - ((n - 1) >> 1)].t;
+		const base = (t) => (tm1 > tm0 ? w0 + (w1 - w0) * Math.min(1, Math.max(0, (t - tm0) / (tm1 - tm0))) : w0);
+
+		let total = 0, extra = 0, peak = -Infinity, gaps = 0, gapMs = 0;
+		for (let i = 1; i < pts.length; i++) {
+			const p = pts[i - 1], q = pts[i];
+			const dtMs = q.t - p.t;
+			if (dtMs > POLL_MS * 3) { gaps++; gapMs += dtMs; continue; }   // never integrate across missing data
+			const h = dtMs / 3.6e6;
+			total += (p.w + q.w) / 2 * h;
+			extra += ((p.w - base(p.t)) + (q.w - base(q.t))) / 2 * h;
+		}
+		for (const p of pts) peak = Math.max(peak, p.w - base(p.t));
+		return {
+			durMs: last.t - first.t,
+			total, extra, peak,
+			baseAvg: (w0 + w1) / 2,
+			meter: (last.kwh - first.kwh) * 1000,
+			gaps, gapMs,
+		};
+	}
+
+	function fmtDur(ms) {
+		const s = Math.round(ms / 1000);
+		return s < 60 ? s + " s" : Math.floor(s / 60) + " min " + (s % 60) + " s";
+	}
+
+	function showSelection() {
+		const card = $("selCard");
+		if (!sel) { card.classList.remove("show"); return; }
+		const a = Math.min(sel.a, sel.b), b = Math.max(sel.a, sel.b);
+		const r = analyze(a, b);
+		card.classList.add("show");
+		const t = (ms) => new Date(ms).toLocaleTimeString();
+		$("selTitle").textContent = "Auswahl " + t(a) + " – " + t(b) + (r ? " (" + fmtDur(r.durMs) + ")" : "");
+		if (!r) {
+			for (const id of ["sExtra", "sPeak", "sBase", "sTotal", "sMeter"]) $(id).textContent = "–";
+			$("selWarn").textContent = "Zu wenige Messpunkte – Bereich etwas größer ziehen.";
+			return;
+		}
+		$("sExtra").textContent = fmt(r.extra, 2);
+		$("sPeak").textContent = fmt(r.peak);
+		$("sBase").textContent = fmt(r.baseAvg);
+		$("sTotal").textContent = fmt(r.total, 2);
+		$("sMeter").textContent = fmt(r.meter, 1);
+		$("selWarn").textContent = r.gaps
+			? "Im Bereich fehlen Messwerte (" + fmtDur(r.gapMs) + ", z. B. Seite im Hintergrund) – diese Zeit ist nicht mitgerechnet."
+			: "";
+	}
+
+	// Pointer drag on the chart selects a time range (horizontal drag; vertical still scrolls on touch)
+	function timeAt(clientX) {
+		if (!layout) return null;
+		const r = chart.getBoundingClientRect();
+		const px = Math.min(layout.left + layout.pw, Math.max(layout.left, clientX - r.left));
+		return layout.t0 + ((px - layout.left) / layout.pw) * windowMs;
+	}
+	let dragging = false, dragStartX = 0;
+	chart.addEventListener("pointerdown", (e) => {
+		const t = timeAt(e.clientX);
+		if (t === null) return;
+		dragging = true;
+		dragStartX = e.clientX;
+		chart.setPointerCapture(e.pointerId);
+		sel = { a: t, b: t };
+		render();
+	});
+	chart.addEventListener("pointermove", (e) => {
+		if (!dragging) return;
+		sel.b = timeAt(e.clientX);
+		render();
+	});
+	const endDrag = (e) => {
+		if (!dragging) return;
+		dragging = false;
+		if (Math.abs(e.clientX - dragStartX) < 8) sel = null;   // a plain tap clears the selection
+		render();
+	};
+	chart.addEventListener("pointerup", endDrag);
+	chart.addEventListener("pointercancel", () => { dragging = false; sel = null; render(); });
+	$("clearSel").addEventListener("click", () => { sel = null; render(); });
 
 	document.querySelectorAll("#windows button[data-min]").forEach((b) => {
 		b.addEventListener("click", () => {
