@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stromverbrauch live</title>
+<style>
+	:root {
+		--bg: #f6f7f9; --fg: #1c1f24; --muted: #6b7280; --card: #fff;
+		--border: #e3e6ea; --grid: #eceff3; --line: #2563eb; --fill: rgba(37,99,235,.12);
+		--ok: #15803d; --err: #b91c1c;
+	}
+	@media (prefers-color-scheme: dark) {
+		:root {
+			--bg: #121418; --fg: #e6e8eb; --muted: #9aa1ab; --card: #1b1e24;
+			--border: #2c313a; --grid: #262a32; --line: #60a5fa; --fill: rgba(96,165,250,.15);
+			--ok: #4ade80; --err: #f87171;
+		}
+	}
+	* { box-sizing: border-box; }
+	body {
+		margin: 0; padding: 20px 16px; background: var(--bg); color: var(--fg);
+		font: 15px/1.45 system-ui, sans-serif;
+	}
+	main { max-width: 900px; margin: 0 auto; }
+	header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+	h1 { font-size: 1.25rem; margin: 0; }
+	.conn { font-size: .85rem; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+	.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+	.dot.ok { background: var(--ok); } .dot.err { background: var(--err); }
+	.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 12px; }
+	.tile { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+	.tile .k { font-size: .8rem; color: var(--muted); }
+	.tile .v { font-size: 1.5rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+	.tile.big .v { font-size: 2.2rem; }
+	.tile .u { font-size: .9rem; font-weight: 400; color: var(--muted); margin-left: 3px; }
+	.card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+	.toolbar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; align-items: center; }
+	.toolbar button {
+		font: inherit; font-size: .85rem; padding: 4px 10px; border-radius: 6px; cursor: pointer;
+		border: 1px solid var(--border); background: transparent; color: var(--fg);
+	}
+	.toolbar button.on { background: var(--line); border-color: var(--line); color: #fff; }
+	.toolbar .spacer { flex: 1; }
+	#chart { width: 100%; height: 320px; display: block; }
+	#chart text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+	details { margin-top: 12px; font-size: .9rem; color: var(--muted); }
+	details input { font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); width: 100%; margin-top: 6px; }
+	#err { color: var(--err); font-size: .85rem; margin-top: 6px; min-height: 1.2em; }
+</style>
+</head>
+<body>
+<main>
+	<header>
+		<h1>Stromverbrauch live</h1>
+		<div class="conn"><span id="dot" class="dot"></span><span id="connText">verbinde …</span></div>
+	</header>
+
+	<div class="tiles">
+		<div class="tile big"><div class="k">Aktuell</div><div class="v"><span id="now">–</span><span class="u">W</span></div></div>
+		<div class="tile"><div class="k">Ø im Fenster</div><div class="v"><span id="avg">–</span><span class="u">W</span></div></div>
+		<div class="tile"><div class="k">Min / Max</div><div class="v"><span id="minmax">–</span><span class="u">W</span></div></div>
+		<div class="tile"><div class="k">Zählerstand</div><div class="v"><span id="total">–</span><span class="u">kWh</span></div></div>
+		<div class="tile"><div class="k">Verbraucht im Fenster</div><div class="v"><span id="delta">–</span><span class="u">Wh</span></div></div>
+	</div>
+
+	<section class="card">
+		<div class="toolbar" id="windows">
+			<button data-min="2">2 min</button>
+			<button data-min="5" class="on">5 min</button>
+			<button data-min="15">15 min</button>
+			<button data-min="60">60 min</button>
+			<span class="spacer"></span>
+			<button id="pause">Pause</button>
+		</div>
+		<svg id="chart" role="img" aria-label="Leistung in Watt über die Zeit"></svg>
+	</section>
+
+	<details>
+		<summary>Einstellungen</summary>
+		<label>URL des Zählers
+			<input id="url" type="text" value="http://esp/" spellcheck="false">
+		</label>
+		<div id="err"></div>
+	</details>
+</main>
+
+<script>
+	const POLL_MS = 2000;
+	const MAX_KEEP_MS = 60 * 60 * 1000;   // keep at most one hour of samples
+	const STORE_KEY = "powerSamples";
+	const SVG_NS = "http://www.w3.org/2000/svg";
+
+	const $ = (id) => document.getElementById(id);
+	const chart = $("chart");
+	let windowMs = 5 * 60 * 1000;
+	let paused = false;
+	let samples = [];   // { t: ms epoch, kwh: number, w: number }
+
+	// Restore URL and recent samples (best effort, per browser only)
+	try {
+		const u = localStorage.getItem("espPowerUrl");
+		if (u) $("url").value = u;
+		const s = JSON.parse(localStorage.getItem(STORE_KEY) || "[]");
+		const cutoff = Date.now() - MAX_KEEP_MS;
+		samples = s.filter((p) => p.t > cutoff);
+	} catch (e) {}
+
+	$("url").addEventListener("change", () => {
+		try { localStorage.setItem("espPowerUrl", $("url").value.trim()); } catch (e) {}
+	});
+
+	function persist() {
+		try { localStorage.setItem(STORE_KEY, JSON.stringify(samples)); } catch (e) {}
+	}
+
+	function setConn(ok, text) {
+		$("dot").className = "dot " + (ok ? "ok" : "err");
+		$("connText").textContent = text;
+	}
+
+	// Parse "<kWh total><whitespace><W now>"
+	function parseReading(text) {
+		const parts = text.trim().split(/\s+/).map(Number);
+		if (parts.length < 2 || parts.some((x) => !Number.isFinite(x))) {
+			throw new Error("Unerwartetes Format: " + JSON.stringify(text.slice(0, 80)));
+		}
+		return { kwh: parts[0], w: parts[1] };
+	}
+
+	async function poll() {
+		if (!paused) {
+			const ctrl = new AbortController();
+			const to = setTimeout(() => ctrl.abort(), POLL_MS * 2);
+			try {
+				const res = await fetch($("url").value.trim(), {
+					targetAddressSpace: "local",
+					cache: "no-store",
+					signal: ctrl.signal,
+				});
+				if (!res.ok) throw new Error("HTTP " + res.status);
+				const r = parseReading(await res.text());
+				samples.push({ t: Date.now(), kwh: r.kwh, w: r.w });
+				const cutoff = Date.now() - MAX_KEEP_MS;
+				while (samples.length && samples[0].t < cutoff) samples.shift();
+				persist();
+				setConn(true, "live · " + new Date().toLocaleTimeString());
+				$("err").textContent = "";
+			} catch (err) {
+				setConn(false, "Fehler");
+				$("err").textContent = err.name + ": " + err.message +
+					" – Berechtigung für lokales Netz erteilt? Zähler erreichbar?";
+				$("url").closest("details").open = true;
+			} finally {
+				clearTimeout(to);
+			}
+			render();
+		}
+		setTimeout(poll, POLL_MS);
+	}
+
+	const fmt = (x, d = 0) => x.toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+	function updateTiles(win) {
+		const last = samples[samples.length - 1];
+		if (!last) return;
+		$("now").textContent = fmt(last.w, 1);
+		$("total").textContent = fmt(last.kwh, 2);
+		if (!win.length) return;
+		const ws = win.map((p) => p.w);
+		$("avg").textContent = fmt(ws.reduce((a, b) => a + b, 0) / ws.length);
+		$("minmax").textContent = fmt(Math.min(...ws)) + " / " + fmt(Math.max(...ws));
+		$("delta").textContent = fmt((win[win.length - 1].kwh - win[0].kwh) * 1000, 1);
+	}
+
+	// Pick a "nice" tick step for roughly n ticks over the given range
+	function niceStep(range, n) {
+		const raw = range / n;
+		const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+		const f = raw / mag;
+		return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * mag;
+	}
+
+	function el(name, attrs, parent) {
+		const e = document.createElementNS(SVG_NS, name);
+		for (const k in attrs) e.setAttribute(k, attrs[k]);
+		if (parent) parent.appendChild(e);
+		return e;
+	}
+
+	function render() {
+		const now = Date.now();
+		const t0 = now - windowMs;
+		const win = samples.filter((p) => p.t >= t0);
+		updateTiles(win);
+
+		const W = chart.clientWidth, H = chart.clientHeight;
+		const m = { l: 48, r: 10, t: 10, b: 24 };
+		const pw = W - m.l - m.r, ph = H - m.t - m.b;
+		chart.setAttribute("viewBox", `0 0 ${W} ${H}`);
+		chart.replaceChildren();
+		const css = getComputedStyle(document.documentElement);
+		const cGrid = css.getPropertyValue("--grid"), cLine = css.getPropertyValue("--line"), cFill = css.getPropertyValue("--fill");
+
+		// Y range: start at 0, headroom above max
+		const maxW = win.length ? Math.max(...win.map((p) => p.w)) : 100;
+		const minW = win.length ? Math.min(0, ...win.map((p) => p.w)) : 0;
+		const step = niceStep((maxW - minW) || 100, 4);
+		const yMin = Math.floor(minW / step) * step;
+		const yMax = Math.ceil((maxW * 1.08) / step) * step || step;
+		const x = (t) => m.l + ((t - t0) / windowMs) * pw;
+		const y = (v) => m.t + ph - ((v - yMin) / (yMax - yMin)) * ph;
+
+		// Horizontal grid + labels
+		for (let v = yMin; v <= yMax + 1e-9; v += step) {
+			el("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: cGrid }, chart);
+			const tx = el("text", { x: m.l - 6, y: y(v) + 4, "text-anchor": "end" }, chart);
+			tx.textContent = fmt(v);
+		}
+
+		// Time labels relative to now
+		const minutes = windowMs / 60000;
+		const tStep = minutes <= 2 ? 0.5 : minutes <= 5 ? 1 : minutes <= 15 ? 5 : 15;
+		for (let mAgo = 0; mAgo <= minutes + 1e-9; mAgo += tStep) {
+			const tx = el("text", { x: x(now - mAgo * 60000), y: H - 6, "text-anchor": mAgo === 0 ? "end" : "middle" }, chart);
+			tx.textContent = mAgo === 0 ? "jetzt" : "−" + (mAgo < 1 ? (mAgo * 60) + " s" : mAgo + " min");
+		}
+
+		if (!win.length) return;
+
+		// Split into segments wherever samples are missing, so gaps stay visible
+		const segs = [];
+		let cur = [];
+		for (let i = 0; i < win.length; i++) {
+			if (i && win[i].t - win[i - 1].t > POLL_MS * 3) { segs.push(cur); cur = []; }
+			cur.push(win[i]);
+		}
+		segs.push(cur);
+
+		for (const seg of segs) {
+			const pts = seg.map((p) => `${x(p.t).toFixed(1)},${y(p.w).toFixed(1)}`);
+			if (seg.length > 1) {
+				const area = `M${x(seg[0].t)},${y(yMin)} L${pts.join(" L")} L${x(seg[seg.length - 1].t)},${y(yMin)} Z`;
+				el("path", { d: area, fill: cFill }, chart);
+			}
+			el("polyline", { points: pts.join(" "), fill: "none", stroke: cLine, "stroke-width": 2, "stroke-linejoin": "round" }, chart);
+		}
+
+		// Marker on the latest point
+		const last = win[win.length - 1];
+		el("circle", { cx: x(last.t), cy: y(last.w), r: 3.5, fill: cLine }, chart);
+	}
+
+	document.querySelectorAll("#windows button[data-min]").forEach((b) => {
+		b.addEventListener("click", () => {
+			document.querySelectorAll("#windows button[data-min]").forEach((o) => o.classList.remove("on"));
+			b.classList.add("on");
+			windowMs = Number(b.dataset.min) * 60000;
+			render();
+		});
+	});
+	$("pause").addEventListener("click", (e) => {
+		paused = !paused;
+		e.target.textContent = paused ? "Weiter" : "Pause";
+		e.target.classList.toggle("on", paused);
+	});
+	new ResizeObserver(render).observe(chart);
+
+	render();
+	poll();
+</script>
+</body>
+</html>
