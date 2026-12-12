@@ -93,7 +93,9 @@
 	<section class="card" id="selCard">
 		<div class="head"><b id="selTitle">Auswahl</b><button id="clearSel">Auswahl löschen</button></div>
 		<div class="tiles">
-			<div class="tile main"><div class="k">Mehrverbrauch über Grundlast</div><div class="v"><span id="sExtra">–</span><span class="u">Wh</span></div></div>
+			<div class="tile main"><div class="k">Ø Leistung Gerät</div><div class="v"><span id="sOnAvg">–</span><span class="u">W</span></div></div>
+			<div class="tile"><div class="k">Laufzeit Gerät</div><div class="v"><span id="sOnDur">–</span></div></div>
+			<div class="tile"><div class="k">Mehrverbrauch über Grundlast</div><div class="v"><span id="sExtra">–</span><span class="u">Wh</span></div></div>
 			<div class="tile"><div class="k">Spitze über Grundlast</div><div class="v"><span id="sPeak">–</span><span class="u">W</span></div></div>
 			<div class="tile"><div class="k">Grundlast</div><div class="v"><span id="sBase">–</span><span class="u">W</span></div></div>
 			<div class="tile"><div class="k">Gesamt im Bereich</div><div class="v"><span id="sTotal">–</span><span class="u">Wh</span></div></div>
@@ -322,7 +324,16 @@
 			extra += ((p.w - base(p.t)) + (q.w - base(q.t))) / 2 * h;
 		}
 		for (const p of pts) peak = Math.max(peak, p.w - base(p.t));
+
+		// Device "on" phase: samples clearly above the floor (noise threshold relative to the peak)
+		const thr = Math.max(5, peak * 0.2);
+		const on = pts.filter((p) => p.w - base(p.t) > thr);
+		const dts = pts.slice(1).map((p, i) => p.t - pts[i].t).filter((d) => d <= POLL_MS * 3);
+		const typDt = dts.length ? median(dts) : POLL_MS;
+		const onAvg = on.length ? on.reduce((s, p) => s + p.w - base(p.t), 0) / on.length : 0;
+		const onMs = on.length * typDt;
 		return {
+			onAvg, onMs,
 			durMs: last.t - first.t,
 			total, extra, peak,
 			baseAvg: (w0 + w1) / 2,
@@ -345,10 +356,12 @@
 		const t = (ms) => new Date(ms).toLocaleTimeString();
 		$("selTitle").textContent = "Auswahl " + t(a) + " – " + t(b) + (r ? " (" + fmtDur(r.durMs) + ")" : "");
 		if (!r) {
-			for (const id of ["sExtra", "sPeak", "sBase", "sTotal", "sMeter"]) $(id).textContent = "–";
+			for (const id of ["sOnAvg", "sOnDur", "sExtra", "sPeak", "sBase", "sTotal", "sMeter"]) $(id).textContent = "–";
 			$("selWarn").textContent = "Zu wenige Messpunkte – Bereich etwas größer ziehen.";
 			return;
 		}
+		$("sOnAvg").textContent = r.onMs ? fmt(r.onAvg) : "–";
+		$("sOnDur").textContent = r.onMs ? "≈ " + fmtDur(r.onMs) : "–";
 		$("sExtra").textContent = fmt(r.extra, 2);
 		$("sPeak").textContent = fmt(r.peak);
 		$("sBase").textContent = fmt(r.baseAvg);
