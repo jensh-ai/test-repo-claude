@@ -52,7 +52,7 @@
 	#selCard .tile.main { border-color: var(--sel); }
 	#selCard .tile.main .v { color: var(--sel); }
 	#selWarn { font-size: .8rem; color: var(--err); margin-top: 8px; }
-	#clearSel {
+	#clearSel, #zoomSel {
 		font: inherit; font-size: .85rem; padding: 4px 10px; border-radius: 6px; cursor: pointer;
 		border: 1px solid var(--border); background: transparent; color: var(--fg);
 	}
@@ -84,6 +84,7 @@
 			<button data-min="15">15 min</button>
 			<button data-min="60">60 min</button>
 			<span class="spacer"></span>
+			<button id="unzoom" hidden>Zurück zu live</button>
 			<button id="pause">Pause</button>
 		</div>
 		<svg id="chart" role="img" aria-label="Leistung in Watt über die Zeit"></svg>
@@ -91,7 +92,7 @@
 	</section>
 
 	<section class="card" id="selCard">
-		<div class="head"><b id="selTitle">Auswahl</b><button id="clearSel">Auswahl löschen</button></div>
+		<div class="head"><b id="selTitle">Auswahl</b><span><button id="zoomSel">Zoomen</button> <button id="clearSel">Löschen</button></span></div>
 		<div class="tiles">
 			<div class="tile main"><div class="k">Ø Leistung Gerät</div><div class="v"><span id="sOnAvg">–</span><span class="u">W</span></div></div>
 			<div class="tile"><div class="k">Laufzeit Gerät</div><div class="v"><span id="sOnDur">–</span></div></div>
@@ -125,6 +126,7 @@
 	let paused = false;
 	let samples = [];   // { t: ms epoch, kwh: number, w: number }
 	let sel = null;     // { a: ms epoch, b: ms epoch } selected time range
+	let zoom = null;    // { a, b } fixed time range while zoomed in, null = live
 	let layout = null;  // last chart geometry, used to map pointer x back to time
 
 	// Restore URL and recent samples (best effort, per browser only)
@@ -220,10 +222,13 @@
 
 	function render() {
 		const now = Date.now();
-		const t0 = now - windowMs;
-		const win = samples.filter((p) => p.t >= t0);
+		// Visible time range: a fixed zoom range, or the live window ending now
+		const t0 = zoom ? zoom.a : now - windowMs;
+		const t1 = zoom ? zoom.b : now;
+		const span = t1 - t0;
+		const win = samples.filter((p) => p.t >= t0 && p.t <= t1);
 		updateTiles(win);
-		showSelection();
+		const ana = showSelection();
 
 		const W = chart.clientWidth, H = chart.clientHeight;
 		const m = { l: 48, r: 10, t: 10, b: 24 };
@@ -232,23 +237,27 @@
 		chart.replaceChildren();
 		const css = getComputedStyle(document.documentElement);
 		const cGrid = css.getPropertyValue("--grid"), cLine = css.getPropertyValue("--line"), cFill = css.getPropertyValue("--fill");
+		const cSel = css.getPropertyValue("--sel"), cSelFill = css.getPropertyValue("--selfill");
 
-		// Y range: start at 0, headroom above max
-		const maxW = win.length ? Math.max(...win.map((p) => p.w)) : 100;
-		const minW = win.length ? Math.min(0, ...win.map((p) => p.w)) : 0;
-		const step = niceStep((maxW - minW) || 100, 4);
-		const yMin = Math.floor(minW / step) * step;
-		const yMax = Math.ceil((maxW * 1.08) / step) * step || step;
-		const x = (t) => m.l + ((t - t0) / windowMs) * pw;
+		// Y range: live view starts at 0; zoomed view hugs the data so small peaks stay visible
+		const ws = win.map((p) => p.w);
+		const maxW = ws.length ? Math.max(...ws) : 100;
+		const minW = ws.length ? Math.min(...ws) : 0;
+		let lo = zoom ? minW - (maxW - minW) * 0.15 : Math.min(0, minW);
+		let hi = zoom ? maxW + (maxW - minW) * 0.15 : maxW * 1.08;
+		if (hi - lo < 10) { lo -= 5; hi += 5; }
+		const step = niceStep(hi - lo, 4);
+		const yMin = Math.floor(lo / step) * step;
+		const yMax = Math.ceil(hi / step) * step || step;
+		const x = (t) => m.l + ((t - t0) / span) * pw;
 		const y = (v) => m.t + ph - ((v - yMin) / (yMax - yMin)) * ph;
-		layout = { t0, left: m.l, pw };
+		layout = { t0, span, left: m.l, pw };
 
 		// Selected range, drawn behind everything else
 		if (sel) {
 			const xa = Math.max(m.l, x(Math.min(sel.a, sel.b)));
 			const xb = Math.min(W - m.r, x(Math.max(sel.a, sel.b)));
 			if (xb > xa) {
-				const cSel = css.getPropertyValue("--sel"), cSelFill = css.getPropertyValue("--selfill");
 				el("rect", { x: xa, y: m.t, width: xb - xa, height: ph, fill: cSelFill }, chart);
 				el("line", { x1: xa, x2: xa, y1: m.t, y2: m.t + ph, stroke: cSel, "stroke-dasharray": "3 3" }, chart);
 				el("line", { x1: xb, x2: xb, y1: m.t, y2: m.t + ph, stroke: cSel, "stroke-dasharray": "3 3" }, chart);
@@ -262,12 +271,23 @@
 			tx.textContent = fmt(v);
 		}
 
-		// Time labels relative to now
-		const minutes = windowMs / 60000;
-		const tStep = minutes <= 2 ? 0.5 : minutes <= 5 ? 1 : minutes <= 15 ? 5 : 15;
-		for (let mAgo = 0; mAgo <= minutes + 1e-9; mAgo += tStep) {
-			const tx = el("text", { x: x(now - mAgo * 60000), y: H - 6, "text-anchor": mAgo === 0 ? "end" : "middle" }, chart);
-			tx.textContent = mAgo === 0 ? "jetzt" : "−" + (mAgo < 1 ? (mAgo * 60) + " s" : mAgo + " min");
+		if (zoom) {
+			// Clock-time labels at nice steps
+			const steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800].map((s) => s * 1000);
+			const ts = steps.find((s) => span / s <= 5) || steps[steps.length - 1];
+			for (let t = Math.ceil(t0 / ts) * ts; t <= t1; t += ts) {
+				const tx = el("text", { x: x(t), y: H - 6, "text-anchor": "middle" }, chart);
+				const d = new Date(t);
+				tx.textContent = d.toLocaleTimeString("de-DE", ts < 60000 ? {} : { hour: "2-digit", minute: "2-digit" });
+			}
+		} else {
+			// Time labels relative to now
+			const minutes = windowMs / 60000;
+			const tStep = minutes <= 2 ? 0.5 : minutes <= 5 ? 1 : minutes <= 15 ? 5 : 15;
+			for (let mAgo = 0; mAgo <= minutes + 1e-9; mAgo += tStep) {
+				const tx = el("text", { x: x(now - mAgo * 60000), y: H - 6, "text-anchor": mAgo === 0 ? "end" : "middle" }, chart);
+				tx.textContent = mAgo === 0 ? "jetzt" : "−" + (mAgo < 1 ? (mAgo * 60) + " s" : mAgo + " min");
+			}
 		}
 
 		if (!win.length) return;
@@ -290,9 +310,32 @@
 			el("polyline", { points: pts.join(" "), fill: "none", stroke: cLine, "stroke-width": 2, "stroke-linejoin": "round" }, chart);
 		}
 
-		// Marker on the latest point
+		// What the measurement actually used: floor line, and the device's share above it
+		if (ana) {
+			const P = ana.pts, isOn = P.map((p) => ana.on.has(p));
+			const bl = P.map((p) => `${x(p.t).toFixed(1)},${y(ana.base(p.t)).toFixed(1)}`).join(" ");
+			el("polyline", { points: bl, fill: "none", stroke: cSel, "stroke-width": 1.5, "stroke-dasharray": "5 4" }, chart);
+			for (let i = 0; i < P.length; i++) {
+				if (!isOn[i]) continue;
+				// Extend each on-run to its neighbours so the band follows the curve up and down
+				let j = i;
+				while (j + 1 < P.length && isOn[j + 1] && P[j + 1].t - P[j].t <= POLL_MS * 3) j++;
+				const a0 = i > 0 && P[i].t - P[i - 1].t <= POLL_MS * 3 ? i - 1 : i;
+				const b0 = j + 1 < P.length && P[j + 1].t - P[j].t <= POLL_MS * 3 ? j + 1 : j;
+				const run = P.slice(a0, b0 + 1);
+				const top = run.map((p) => `${x(p.t).toFixed(1)},${y(p.w).toFixed(1)}`);
+				const bot = run.slice().reverse().map((p) => `${x(p.t).toFixed(1)},${y(ana.base(p.t)).toFixed(1)}`);
+				el("polygon", { points: top.concat(bot).join(" "), fill: cSel, "fill-opacity": 0.45 }, chart);
+				i = j;
+			}
+			for (let i = 0; i < P.length; i++) {
+				if (isOn[i]) el("circle", { cx: x(P[i].t), cy: y(P[i].w), r: 3, fill: cSel }, chart);
+			}
+		}
+
+		// Marker on the latest point (live view only)
 		const last = win[win.length - 1];
-		el("circle", { cx: x(last.t), cy: y(last.w), r: 3.5, fill: cLine }, chart);
+		if (!zoom) el("circle", { cx: x(last.t), cy: y(last.w), r: 3.5, fill: cLine }, chart);
 	}
 
 	const median = (arr) => {
@@ -333,6 +376,7 @@
 		const onAvg = on.length ? on.reduce((s, p) => s + p.w - base(p.t), 0) / on.length : 0;
 		const onMs = on.length * typDt;
 		return {
+			pts, base, on: new Set(on),
 			onAvg, onMs,
 			durMs: last.t - first.t,
 			total, extra, peak,
@@ -349,7 +393,7 @@
 
 	function showSelection() {
 		const card = $("selCard");
-		if (!sel) { card.classList.remove("show"); return; }
+		if (!sel) { card.classList.remove("show"); return null; }
 		const a = Math.min(sel.a, sel.b), b = Math.max(sel.a, sel.b);
 		const r = analyze(a, b);
 		card.classList.add("show");
@@ -358,7 +402,7 @@
 		if (!r) {
 			for (const id of ["sOnAvg", "sOnDur", "sExtra", "sPeak", "sBase", "sTotal", "sMeter"]) $(id).textContent = "–";
 			$("selWarn").textContent = "Zu wenige Messpunkte – Bereich etwas größer ziehen.";
-			return;
+			return null;
 		}
 		$("sOnAvg").textContent = r.onMs ? fmt(r.onAvg) : "–";
 		$("sOnDur").textContent = r.onMs ? "≈ " + fmtDur(r.onMs) : "–";
@@ -370,6 +414,7 @@
 		$("selWarn").textContent = r.gaps
 			? "Im Bereich fehlen Messwerte (" + fmtDur(r.gapMs) + ", z. B. Seite im Hintergrund) – diese Zeit ist nicht mitgerechnet."
 			: "";
+		return r;
 	}
 
 	// Pointer drag on the chart selects a time range (horizontal drag; vertical still scrolls on touch)
@@ -377,7 +422,7 @@
 		if (!layout) return null;
 		const r = chart.getBoundingClientRect();
 		const px = Math.min(layout.left + layout.pw, Math.max(layout.left, clientX - r.left));
-		return layout.t0 + ((px - layout.left) / layout.pw) * windowMs;
+		return layout.t0 + ((px - layout.left) / layout.pw) * layout.span;
 	}
 	let dragging = false, dragStartX = 0;
 	chart.addEventListener("pointerdown", (e) => {
@@ -404,12 +449,28 @@
 	chart.addEventListener("pointercancel", () => { dragging = false; sel = null; render(); });
 	$("clearSel").addEventListener("click", () => { sel = null; render(); });
 
+	function setZoom(z) {
+		zoom = z;
+		$("unzoom").hidden = !zoom;
+		document.querySelectorAll("#windows button[data-min]").forEach((o) => {
+			o.classList.toggle("on", !zoom && Number(o.dataset.min) * 60000 === windowMs);
+		});
+		render();
+	}
+	$("zoomSel").addEventListener("click", () => {
+		if (!sel) return;
+		const a = Math.min(sel.a, sel.b), b = Math.max(sel.a, sel.b);
+		const pad = Math.max((b - a) * 0.15, POLL_MS * 2);
+		setZoom({ a: a - pad, b: Math.min(Date.now(), b + pad) });
+	});
+	$("unzoom").addEventListener("click", () => setZoom(null));
+
 	document.querySelectorAll("#windows button[data-min]").forEach((b) => {
 		b.addEventListener("click", () => {
 			document.querySelectorAll("#windows button[data-min]").forEach((o) => o.classList.remove("on"));
 			b.classList.add("on");
 			windowMs = Number(b.dataset.min) * 60000;
-			render();
+			setZoom(null);
 		});
 	});
 	$("pause").addEventListener("click", (e) => {
