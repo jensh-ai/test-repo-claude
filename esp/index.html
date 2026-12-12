@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESP LNA-Test</title>
+<style>
+	:root {
+		--bg: #f6f7f9; --fg: #1c1f24; --muted: #6b7280; --card: #fff;
+		--border: #d9dde3; --accent: #2563eb; --ok: #15803d; --err: #b91c1c;
+	}
+	@media (prefers-color-scheme: dark) {
+		:root {
+			--bg: #14161a; --fg: #e6e8eb; --muted: #9aa1ab; --card: #1d2026;
+			--border: #333842; --accent: #60a5fa; --ok: #4ade80; --err: #f87171;
+		}
+	}
+	* { box-sizing: border-box; }
+	body {
+		margin: 0; padding: 24px 16px; background: var(--bg); color: var(--fg);
+		font: 15px/1.5 system-ui, sans-serif;
+	}
+	main { max-width: 760px; margin: 0 auto; }
+	h1 { font-size: 1.4rem; margin: 0 0 4px; }
+	p.sub { color: var(--muted); margin: 0 0 20px; }
+	.card {
+		background: var(--card); border: 1px solid var(--border);
+		border-radius: 10px; padding: 16px; margin-bottom: 16px;
+	}
+	label { display: block; font-size: .85rem; color: var(--muted); margin-bottom: 4px; }
+	.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
+	input[type=text], select {
+		font: inherit; padding: 8px 10px; border-radius: 6px;
+		border: 1px solid var(--border); background: var(--bg); color: var(--fg);
+	}
+	input[type=text] { flex: 1 1 260px; min-width: 0; }
+	button {
+		font: inherit; padding: 8px 14px; border-radius: 6px; border: 0;
+		background: var(--accent); color: #fff; cursor: pointer;
+	}
+	button.secondary { background: transparent; color: var(--fg); border: 1px solid var(--border); }
+	.status { font-family: ui-monospace, monospace; font-size: .85rem; }
+	.ok { color: var(--ok); } .err { color: var(--err); }
+	pre {
+		margin: 0; padding: 12px; background: var(--bg); border-radius: 6px;
+		overflow-x: auto; font-size: .85rem; white-space: pre-wrap; word-break: break-word;
+	}
+	dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: .9rem; }
+	dt { color: var(--muted); }
+	dd { margin: 0; font-family: ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<main>
+	<h1>ESP LNA-Test</h1>
+	<p class="sub">Liest einen lokalen HTTP-Endpunkt von dieser HTTPS-Seite aus, über Chromes Local Network Access (<code>targetAddressSpace: "local"</code>).</p>
+
+	<section class="card">
+		<div class="row">
+			<div style="flex:1 1 260px">
+				<label for="url">URL des ESP</label>
+				<input id="url" type="text" value="http://esp/" spellcheck="false">
+			</div>
+			<div>
+				<label for="interval">Automatisch</label>
+				<select id="interval">
+					<option value="0">aus</option>
+					<option value="2000">alle 2 s</option>
+					<option value="5000">alle 5 s</option>
+					<option value="30000">alle 30 s</option>
+				</select>
+			</div>
+			<button id="fetch">Abrufen</button>
+		</div>
+	</section>
+
+	<section class="card">
+		<dl>
+			<dt>LNA-Berechtigung</dt><dd id="perm">–</dd>
+			<dt>Letzter Abruf</dt><dd id="when">–</dd>
+			<dt>Status</dt><dd id="status" class="status">–</dd>
+			<dt>Dauer</dt><dd id="dur">–</dd>
+		</dl>
+	</section>
+
+	<section class="card">
+		<label>Antwort</label>
+		<pre id="out">Noch nichts abgerufen.</pre>
+	</section>
+
+	<section class="card">
+		<label>Hinweis bei Fehlern</label>
+		<pre id="hint">–</pre>
+	</section>
+</main>
+
+<script>
+	const $ = (id) => document.getElementById(id);
+	const urlInput = $("url");
+	let timer = null;
+
+	// Remember the last used URL per browser (best effort only)
+	try {
+		const saved = localStorage.getItem("espUrl");
+		if (saved) urlInput.value = saved;
+	} catch (e) {}
+
+	async function showPermission() {
+		try {
+			const st = await navigator.permissions.query({ name: "local-network" });
+			$("perm").textContent = st.state;
+			st.onchange = () => { $("perm").textContent = st.state; };
+		} catch (e) {
+			// Older Chrome versions only know the combined permission name
+			try {
+				const st = await navigator.permissions.query({ name: "local-network-access" });
+				$("perm").textContent = st.state + " (local-network-access)";
+			} catch (e2) {
+				$("perm").textContent = "nicht abfragbar (" + e.message + ")";
+			}
+		}
+	}
+
+	function hintFor(err) {
+		const msg = String(err && err.message || err);
+		return [
+			"Fehler: " + msg,
+			"",
+			"Mögliche Ursachen:",
+			"- Berechtigung abgelehnt: Schloss-Symbol in der Adressleiste -> Website-Einstellungen -> Lokales Netzwerk erlauben.",
+			"- CORS: Der ESP muss 'Access-Control-Allow-Origin: *' (oder diese Origin: " + location.origin + ") senden.",
+			"- Hostname löst nicht auf eine private IP auf (z. B. 'esp' ohne lokalen DNS-Eintrag) -> TypeError ohne Dialog.",
+			"- Browser ohne LNA-Unterstützung (Firefox/Safari): dort blockt die Mixed-Content-Regel.",
+		].join("\n");
+	}
+
+	async function doFetch() {
+		const url = urlInput.value.trim();
+		try { localStorage.setItem("espUrl", url); } catch (e) {}
+		const t0 = performance.now();
+		$("when").textContent = new Date().toLocaleTimeString();
+		$("status").textContent = "läuft …";
+		$("status").className = "status";
+		try {
+			// The key part: tell the browser up front that this targets the local network,
+			// so mixed content is exempted and the LNA permission prompt is shown.
+			const res = await fetch(url, { targetAddressSpace: "local", cache: "no-store" });
+			const text = await res.text();
+			$("dur").textContent = Math.round(performance.now() - t0) + " ms";
+			$("status").textContent = res.status + " " + res.statusText;
+			$("status").className = "status " + (res.ok ? "ok" : "err");
+			let pretty = text;
+			try { pretty = JSON.stringify(JSON.parse(text), null, 2); } catch (e) {}
+			$("out").textContent = pretty || "(leere Antwort)";
+			$("hint").textContent = res.ok ? "–" : "HTTP-Fehler vom ESP.";
+		} catch (err) {
+			$("dur").textContent = Math.round(performance.now() - t0) + " ms";
+			$("status").textContent = err.name;
+			$("status").className = "status err";
+			$("hint").textContent = hintFor(err);
+		}
+		showPermission();
+	}
+
+	$("fetch").addEventListener("click", doFetch);
+	urlInput.addEventListener("keydown", (e) => { if (e.key === "Enter") doFetch(); });
+	$("interval").addEventListener("change", (e) => {
+		clearInterval(timer);
+		const ms = Number(e.target.value);
+		if (ms > 0) { doFetch(); timer = setInterval(doFetch, ms); }
+	});
+
+	showPermission();
+</script>
+</body>
+</html>
