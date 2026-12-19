@@ -1,0 +1,205 @@
+<!DOCTYPE HTML>
+<html lang="en">
+<head>
+	<meta charset="utf-8"/>
+	<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+	<title>xxdom SVG galaxy</title>
+	<meta name="claude:search" content="An animated spiral galaxy of thousands of SVG stars, each one a circle element rendered by the xxdom JavaScript library. A slider sets the number of stars from 500 to 20000, and a panel shows frames per second and render time. Moving the pointer pulls the galaxy core. A performance demo for a tiny template renderer.">
+	<meta name="author" content="Jens Hauke"/>
+
+	<script src="xx.js"></script>
+	<style>
+		html, body {
+			margin: 0;
+			height: 100%;
+			background: #05060c;
+			color: #c9d1e6;
+			font: 14px/1.4 system-ui, sans-serif;
+			overflow: hidden;
+		}
+		svg {
+			display: block;
+			width: 100vw;
+			height: 100vh;
+		}
+		.panel {
+			position: fixed;
+			top: 12px;
+			left: 12px;
+			padding: 10px 14px;
+			background: rgba(10, 14, 28, .72);
+			border: 1px solid rgba(140, 160, 220, .2);
+			border-radius: 10px;
+			backdrop-filter: blur(6px);
+			min-width: 230px;
+		}
+		.panel h1 {
+			margin: 0 0 6px;
+			font-size: 15px;
+			font-weight: 600;
+			color: #fff;
+		}
+		.panel .stat {
+			font-variant-numeric: tabular-nums;
+			display: flex;
+			justify-content: space-between;
+		}
+		.panel .stat b {
+			color: #fff;
+			font-weight: 500;
+		}
+		.panel input[type=range] {
+			width: 100%;
+		}
+		.panel button {
+			margin-top: 6px;
+			background: #1b2340;
+			color: #c9d1e6;
+			border: 1px solid #34406a;
+			border-radius: 6px;
+			padding: 3px 10px;
+			cursor: pointer;
+		}
+		.panel .slow {
+			color: #ff8a7a;
+		}
+		.hint a {
+			color: #9db4ff;
+		}
+		.hint {
+			position: fixed;
+			bottom: 10px;
+			left: 0;
+			right: 0;
+			text-align: center;
+			font-size: 12px;
+			color: #6c7594;
+		}
+	</style>
+</head>
+<body>
+	<svg viewBox="-600 -400 1200 800" preserveAspectRatio="xMidYMid slice"
+	     onpointermove="pointerMove(evt)" onpointerleave="pointer.active = false">
+		<defs>
+			<radialGradient id="core">
+				<stop offset="0" stop-color="#fff6d8" stop-opacity=".9"/>
+				<stop offset=".25" stop-color="#ffb867" stop-opacity=".35"/>
+				<stop offset="1" stop-color="#ff7a3d" stop-opacity="0"/>
+			</radialGradient>
+		</defs>
+		<circle xx-attr="{cx: center.x, cy: center.y}" r="140" fill="url(#core)"/>
+		<g>
+			<circle xx-for="s of stars" xx-attr="{cx: s.x, cy: s.y, r: s.size, fill: s.color}"/>
+		</g>
+	</svg>
+
+	<div class="panel">
+		<h1>xxdom · SVG galaxy</h1>
+		<div class="stat"><span>Stars</span><b>{{ stars.length.toLocaleString('en') }}</b></div>
+		<input type="range" min="500" max="20000" step="500"
+		       xx-prop="{value: stars.length}" oninput="setCount(+this.value)">
+		<div class="stat"><span>Frames per second</span><b xx-class="{slow: stats.fps < 30}">{{ stats.fps }}</b></div>
+		<div class="stat"><span>xx.render()</span><b>{{ stats.renderMs.toFixed(1) }} ms</b></div>
+		<div class="stat"><span>Model update</span><b>{{ stats.modelMs.toFixed(1) }} ms</b></div>
+		<button onclick="running = !running; if (running) requestAnimationFrame(frame)"
+		        xx-text="running ? 'Pause' : 'Play'"></button>
+	</div>
+	<div class="hint">Move the pointer to pull the galaxy core · every star is one &lt;circle&gt; rendered by xx-for · <a href="https://github.com/jensh-ai/test-repo-claude/tree/main/xxdom-galaxie">source</a> · <a href="https://github.com/jensh/xxdomjs">xxdom</a></div>
+
+	<script>
+// The model is plain JavaScript: no proxies, no framework objects.
+const palette = ['#9db4ff', '#cad7ff', '#f8f7ff', '#fff4ea', '#ffd2a1', '#ffcc6f', '#ff9e7a'];
+const arms = 3;
+
+var stars = [];
+var center = {x: 0, y: 0};
+var pointer = {x: 0, y: 0, active: false};
+var stats = {fps: 0, renderMs: 0, modelMs: 0};
+var running = true;
+
+function newStar() {
+	// Radius biased towards the core, angle on one of the spiral arms
+	const radius = 20 + 560 * Math.pow(Math.random(), 1.6);
+	const arm = Math.floor(Math.random() * arms);
+	const spread = (Math.random() - 0.5) * (0.9 - radius / 900);
+	return {
+		radius,
+		angle: arm * 2 * Math.PI / arms + radius * 0.012 + spread,
+		// Differential rotation: inner stars orbit faster
+		speed: 0.9 / Math.sqrt(radius),
+		wobble: Math.random() * 2 * Math.PI,
+		size: (0.6 + Math.random() * 1.8).toFixed(1),
+		color: palette[Math.floor(Math.random() * palette.length)],
+		x: 0,
+		y: 0,
+	};
+}
+
+function setCount(n) {
+	if (n > stars.length) {
+		const more = [];
+		for (let i = stars.length; i < n; i++) more.push(newStar());
+		stars = stars.concat(more);
+	} else {
+		stars = stars.slice(0, n);
+	}
+	xx();
+}
+
+function pointerMove(evt) {
+	const svg = evt.currentTarget,
+	      p = svg.createSVGPoint();
+	p.x = evt.clientX;
+	p.y = evt.clientY;
+	const local = p.matrixTransform(svg.getScreenCTM().inverse());
+	Object.assign(pointer, {x: local.x, y: local.y, active: true});
+}
+
+function updateModel(dt, t) {
+	// Ease the core towards the pointer, or back home
+	const tx = pointer.active ? pointer.x : 0,
+	      ty = pointer.active ? pointer.y : 0;
+	center.x += (tx - center.x) * Math.min(1, dt * 2);
+	center.y += (ty - center.y) * Math.min(1, dt * 2);
+
+	const tilt = 0.55; // flatten into an ellipse
+	for (const s of stars) {
+		s.angle += s.speed * dt;
+		const r = s.radius * (1 + 0.03 * Math.sin(t * 1.5 + s.wobble));
+		// Outer stars lag behind the moving core
+		const lag = s.radius / 600;
+		s.x = Math.round((center.x * (1 - 0.6 * lag) + r * Math.cos(s.angle)) * 10) / 10;
+		s.y = Math.round((center.y * (1 - 0.6 * lag) + r * Math.sin(s.angle) * tilt) * 10) / 10;
+	}
+}
+
+let last = performance.now(), frames = 0, fpsStart = last;
+
+function frame(now) {
+	if (!running) return;
+	const dt = Math.min(0.05, (now - last) / 1000);
+	last = now;
+
+	let t0 = performance.now();
+	updateModel(dt, now / 1000);
+	const t1 = performance.now();
+	xx.render(); // render now, inside this animation frame
+	const t2 = performance.now();
+
+	// Smooth the timings a little so the numbers stay readable
+	stats.modelMs += (t1 - t0 - stats.modelMs) * 0.1;
+	stats.renderMs += (t2 - t1 - stats.renderMs) * 0.1;
+	frames++;
+	if (now - fpsStart >= 500) {
+		stats.fps = Math.round(frames * 1000 / (now - fpsStart));
+		frames = 0;
+		fpsStart = now;
+	}
+	requestAnimationFrame(frame);
+}
+
+setCount(5000);
+requestAnimationFrame(t => { last = t; fpsStart = t; frame(t); });
+	</script>
+</body>
+</html>
