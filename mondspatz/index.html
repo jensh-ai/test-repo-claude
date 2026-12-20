@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mondspatz</title>
+<meta name="claude:search" content="Ein kleines Point-and-Click-Abenteuer mit selbst erzeugter Musik und Geräuschen: Ein Spatz ist vom Mond gefallen und muss im Morgennebel den Weg nach Hause finden. Man tippt auf Hirsch, Frosch, Eule und Gegenstände, sammelt Dinge im Inventar und löst eine kurze Rätselkette. Silhouetten vor goldenem Nebellicht, im Stil eines Gegenlichtfotos bei Sonnenaufgang.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#120a07;--ink:#f6e3c4;--dim:#c9a580;--gold:#ffc35a;--ember:#e0773e}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 Spectral,Georgia,serif;overflow-x:clip}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+main{max-width:1100px;margin:0 auto;padding:12px 12px 24px}
+h1{font-weight:600;font-size:clamp(32px,6vw,48px);line-height:1.05;margin:6px 0 2px;color:var(--gold)}
+.sub{margin:0 0 12px;color:var(--dim);font-style:italic}
+#stage{position:relative;width:100%;aspect-ratio:16/10;border-radius:10px;overflow:hidden;background:#2a1410;touch-action:manipulation}
+#stage svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+#bg{transition:opacity .5s}
+#fx,#actors{pointer-events:none}#deer{pointer-events:auto}
+.hs{cursor:pointer}
+.drift{animation:drift 26s ease-in-out infinite alternate}
+.drift2{animation:drift 34s ease-in-out infinite alternate-reverse}
+@keyframes drift{from{transform:translateX(-60px)}to{transform:translateX(60px)}}
+.mote{animation:mote 9s ease-in-out infinite}
+@keyframes mote{0%,100%{opacity:0;transform:translateY(0)}50%{opacity:.9;transform:translateY(-24px)}}
+.pulse{animation:pulse 2.4s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:.35}50%{opacity:1}}
+.nav{position:absolute;top:50%;transform:translateY(-50%);width:48px;height:72px;border:0;border-radius:8px;background:rgba(20,10,6,.45);font-size:26px;color:var(--ink)}
+.nav[hidden]{display:none}
+#navL{left:6px}#navR{right:6px}
+#scName{position:absolute;left:12px;top:10px;font-style:italic;font-size:15px;color:rgba(255,240,215,.85);text-shadow:0 1px 6px #000}
+</style>
+<main>
+<h1>Mondspatz</h1>
+<p class="sub">Eine kleine Nebelgeschichte zum Antippen</p>
+
+<div id="stage">
+<svg id="bg" viewBox="0 0 1000 625" preserveAspectRatio="xMidYMid slice"></svg>
+<svg id="fx" viewBox="0 0 1000 625" preserveAspectRatio="xMidYMid slice"></svg>
+<svg id="actors" viewBox="0 0 1000 625" preserveAspectRatio="xMidYMid slice">
+<defs>
+<filter id="rim" x="-50%" y="-50%" width="200%" height="200%">
+<feGaussianBlur in="SourceAlpha" stdDeviation="3" result="b"/>
+<feFlood id="rimFlood" flood-color="#fff3c4" flood-opacity=".45"/>
+<feComposite in2="b" operator="in" result="g"/>
+<feMerge><feMergeNode in="g"/><feMergeNode in="SourceGraphic"/></feMerge>
+</filter>
+</defs>
+<g id="deer" class="hs" data-id="deer"></g>
+<g id="bird" filter="url(#rim)">
+<g id="birdBody">
+<path d="M-20,-14 L-34,-20 L-30,-10 Z" fill="#120b08"/>
+<ellipse cx="0" cy="-13" rx="17" ry="10" fill="#120b08"/>
+<circle cx="14" cy="-21" r="8" fill="#120b08"/>
+<path d="M21,-23 L29,-20 L21,-18 Z" fill="#120b08"/>
+<path d="M-3,-4 L-4,0 M4,-4 L5,0" stroke="#120b08" stroke-width="2.4" stroke-linecap="round"/>
+</g>
+</g>
+</svg>
+<span id="scName"></span>
+<button class="nav" id="navL" aria-label="Nach links gehen">‹</button>
+<button class="nav" id="navR" aria-label="Nach rechts gehen">›</button>
+</div>
+</main>
+
+<style>
+#ui{max-width:1100px;margin:-12px auto 0;padding:0 12px 28px;display:grid;gap:10px}
+#box{background:#1d110c;border-radius:10px;padding:14px 16px;min-height:112px;border:0;text-align:left;width:100%;display:block}
+#who{display:block;color:var(--gold);font-weight:600;font-size:15px;margin-bottom:2px}
+#line{display:block}
+#more{display:block;text-align:right;color:var(--dim);font-size:14px;margin-top:4px}
+#inv{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#inv .lab{color:var(--dim);font-size:14px;margin-right:4px}
+.it{display:flex;align-items:center;gap:6px;min-height:44px;padding:4px 12px 4px 6px;border-radius:22px;border:1px solid #4a2c1e;background:#24150e;font-size:15px}
+.it[aria-pressed=true]{border-color:var(--gold);background:#3a2312;box-shadow:0 0 12px rgba(255,195,90,.35)}
+.it svg{width:32px;height:32px}
+.empty{color:#7d5f49;font-size:14px;font-style:italic}
+.row{display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap;align-items:center}
+.src{margin:0;font-size:14px;color:var(--dim)}.src a{color:var(--dim)}
+.ctl{display:flex;gap:8px;flex-wrap:wrap}
+.ghost[aria-pressed=false]{color:#7d5f49}
+.ghost{min-height:44px;padding:0 14px;border-radius:8px;border:1px solid #4a2c1e;background:transparent;color:var(--dim);font-size:15px}
+#over{position:absolute;inset:0;display:grid;place-items:center;background:radial-gradient(ellipse at 30% 60%,rgba(255,190,90,.25),rgba(18,10,7,.82));padding:20px;text-align:center;transition:opacity .8s}
+#over[hidden]{display:none}
+#over div{max-width:520px}
+#over h2{font-size:clamp(28px,5vw,42px);line-height:1.1;margin:0 0 10px;color:var(--gold);font-weight:600}
+#over p{margin:0 0 16px;font-size:clamp(15px,2.2vw,18px)}
+.go{min-height:48px;padding:0 24px;border-radius:24px;border:0;background:var(--gold);color:#2a1408;font-weight:600}
+</style>
+<section id="ui">
+<button id="box" aria-live="polite"><span id="who"></span><span id="line"></span><span id="more"></span></button>
+<div class="row">
+<div id="inv"></div>
+<div class="ctl"><button class="ghost" id="tgM" aria-pressed="true">Musik: an</button><button class="ghost" id="tgS" aria-pressed="true">Geräusche: an</button><button class="ghost" id="reset">Neu beginnen</button></div>
+</div>
+<p class="src"><a href="https://github.com/jensh-ai/test-repo-claude/tree/main/mondspatz">Quellcode auf GitHub</a></p>
+</section>
+
+<script>
+{
+const NS='http://www.w3.org/2000/svg';
+const $=id=>document.getElementById(id);
+const stage=$('stage');
+const DK='#120b08';
+
+/* ---------- audio: everything synthesized live, no samples ---------- */
+const AU={m:true,s:true};
+try{Object.assign(AU,JSON.parse(localStorage.getItem('mondspatz-audio')||'{}'))}catch(e){}
+let ac=null,musG,sfxG,ambG,revIn,noiseBuf;
+const mtof=m=>440*2**((m-69)/12);
+function impulse(sec){const n=ac.sampleRate*sec|0,b=ac.createBuffer(2,n,ac.sampleRate);for(let c=0;c<2;c++){const d=b.getChannelData(c);for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*(1-i/n)**2.6}return b}
+function audioInit(){
+ if(ac){if(ac.state!=='running')ac.resume();return}
+ const C=window.AudioContext||window.webkitAudioContext;if(!C)return;
+ try{ac=new C()}catch(e){return}
+ const comp=ac.createDynamicsCompressor();comp.connect(ac.destination);
+ const rev=ac.createConvolver();rev.buffer=impulse(3.4);const rg=ac.createGain();rg.gain.value=.6;rev.connect(rg);rg.connect(comp);
+ revIn=ac.createGain();revIn.connect(rev);
+ musG=ac.createGain();musG.gain.value=AU.m?.55:0;musG.connect(comp);const ms=ac.createGain();ms.gain.value=.7;musG.connect(ms);ms.connect(revIn);
+ sfxG=ac.createGain();sfxG.gain.value=AU.s?.9:0;sfxG.connect(comp);const ss=ac.createGain();ss.gain.value=.35;sfxG.connect(ss);ss.connect(revIn);
+ ambG=ac.createGain();ambG.gain.value=AU.s?.6:0;ambG.connect(comp);const as=ac.createGain();as.gain.value=.4;ambG.connect(as);as.connect(revIn);
+ noiseBuf=ac.createBuffer(1,ac.sampleRate*2,ac.sampleRate);const nd=noiseBuf.getChannelData(0);for(let i=0;i<nd.length;i++)nd[i]=Math.random()*2-1;
+ wind();music();setInterval(ambience,1000);
+}
+function out(dest,pan){if(pan==null||!ac.createStereoPanner)return dest;const p=ac.createStereoPanner();p.pan.value=pan;p.connect(dest);return p}
+function env(g,t,a,peak,d){g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(peak,t+a);g.gain.exponentialRampToValueAtTime(.0001,t+a+d)}
+function tone(f0,f1,dur,vol,{type='sine',t=ac.currentTime,a=.008,dest=sfxG,pan}={}){const o=ac.createOscillator(),g=ac.createGain();o.type=type;o.frequency.setValueAtTime(f0,t);if(f1!==f0)o.frequency.exponentialRampToValueAtTime(f1,t+dur);env(g,t,a,vol,dur);o.connect(g);g.connect(out(dest,pan));o.start(t);o.stop(t+a+dur+.05)}
+function noise(dur,vol,{type='bandpass',f=1000,f1,q=1,t=ac.currentTime,a=.01,dest=sfxG,pan}={}){const s=ac.createBufferSource(),fl=ac.createBiquadFilter(),g=ac.createGain();s.buffer=noiseBuf;s.loop=true;fl.type=type;fl.Q.value=q;fl.frequency.setValueAtTime(f,t);if(f1)fl.frequency.exponentialRampToValueAtTime(f1,t+a+dur);env(g,t,a,vol,dur);s.connect(fl);fl.connect(g);g.connect(out(dest,pan));s.start(t,Math.random());s.stop(t+a+dur+.05)}
+function bell(m,t,vol=.1,dest=musG,pan){tone(mtof(m),mtof(m),1.8,vol,{t,a:.004,dest,pan});tone(mtof(m)*4,mtof(m)*4,.25,vol*.25,{t,a:.002,dest,pan})}
+const SFX={
+ hop(){if(!ac)return;tone(520,840,.09,.06);noise(.12,.05,{f:1800,q:2,a:.005})},
+ chirp(v=.04){const t=ac.currentTime,p=Math.random()*1.6-.8,n=2+Math.random()*3|0;for(let i=0;i<n;i++)tone(2800+Math.random()*900,4300+Math.random()*900,.06,v,{t:t+i*.11,dest:ambG,pan:p})},
+ plip(v=.05){tone(800+Math.random()*500,1500+Math.random()*600,.05,v,{dest:ambG,pan:Math.random()-.5})},
+ rustle(v=.06){noise(.35+Math.random()*.4,v,{type:'highpass',f:2600,a:.12,dest:ambG,pan:Math.random()*1.4-.7})},
+ croak(v=.2,dest=sfxG,pan){if(!ac)return;const t0=ac.currentTime;for(const st of[0,.42]){const o=ac.createOscillator(),fl=ac.createBiquadFilter(),g=ac.createGain();o.type='sawtooth';o.frequency.setValueAtTime(96,t0+st);o.frequency.linearRampToValueAtTime(82,t0+st+.32);fl.type='lowpass';fl.frequency.value=750;fl.Q.value=4;g.gain.setValueAtTime(0,t0+st);for(let i=0;i<7;i++){const t=t0+st+i*.045;g.gain.linearRampToValueAtTime(v,t+.012);g.gain.linearRampToValueAtTime(v*.15,t+.035)}g.gain.linearRampToValueAtTime(0,t0+st+.34);o.connect(fl);fl.connect(g);g.connect(out(dest,pan));o.start(t0+st);o.stop(t0+st+.4)}},
+ hoot(v=.16){if(!ac)return;const t=ac.currentTime;tone(410,360,.45,v,{t,a:.09});noise(.4,v*.15,{type:'lowpass',f:500,t,a:.09});tone(400,330,.8,v,{t:t+.7,a:.12});noise(.7,v*.15,{type:'lowpass',f:500,t:t+.7,a:.12})},
+ snore(){if(!ac)return;noise(1,.05,{type:'lowpass',f:380,f1:240,a:.5})},
+ snort(){if(!ac)return;noise(.35,.14,{f:650,q:.8,a:.02});noise(.25,.06,{type:'lowpass',f:300,t:ac.currentTime+.05})},
+ splash(){if(!ac)return;const t=ac.currentTime;noise(.7,.3,{type:'lowpass',f:4000,f1:280,a:.01});for(let i=0;i<6;i++)tone(600+Math.random()*900,1400+Math.random()*900,.05,.06,{t:t+.15+Math.random()*.6})},
+ sparkle(){if(!ac)return;const t=ac.currentTime;[86,90,93,98].forEach((m,i)=>bell(m,t+i*.09,.08,sfxG,i*.2-.3))},
+ select(){if(!ac)return;bell(88,ac.currentTime,.06,sfxG)},
+ whoosh(){if(!ac)return;noise(.6,.07,{f:300,f1:1400,q:.7,a:.25})},
+ swell(){if(!ac)return;const t=ac.currentTime;[62,66,69,74].forEach(m=>{const o=ac.createOscillator(),g=ac.createGain(),fl=ac.createBiquadFilter();o.type='triangle';o.frequency.value=mtof(m);fl.type='lowpass';fl.frequency.setValueAtTime(400,t);fl.frequency.linearRampToValueAtTime(2600,t+3);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.05,t+2.5);g.gain.linearRampToValueAtTime(0,t+8);o.connect(fl);fl.connect(g);g.connect(sfxG);o.start(t);o.stop(t+8.1)})},
+ stairs(){if(!ac)return;const t=ac.currentTime,sc=[74,76,78,81,83,86,88,90,93,95,98,100];sc.forEach((m,i)=>bell(m,t+i*.3,.07,sfxG,-.6+i*.11))},
+ home(){if(!ac)return;const t=ac.currentTime;[62,69,74,78,81].forEach((m,i)=>bell(m,t+i*.18,.09,sfxG))}
+};
+/* wind: looping noise with a slow swell */
+function wind(){const s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain(),l=ac.createOscillator(),lg=ac.createGain();s.buffer=noiseBuf;s.loop=true;f.type='bandpass';f.frequency.value=420;f.Q.value=.5;g.gain.value=.07;l.frequency.value=.06;lg.gain.value=.05;l.connect(lg);lg.connect(g.gain);s.connect(f);f.connect(g);g.connect(ambG);s.start();l.start()}
+/* music: slow pads in D with a music-box line; new random melody each bar */
+const CH=[[50,57,62,66,69,76],[47,54,59,62,66,71],[43,50,55,59,62,66],[45,52,57,62,64,69]];
+const MEL=[74,76,78,81,83,86,88];
+function pad(ns,t,dur){ns.forEach((m,i)=>{for(const dt of[-7,7]){const o=ac.createOscillator(),g=ac.createGain(),f=ac.createBiquadFilter();o.type=i?'triangle':'sine';o.frequency.value=mtof(m);o.detune.value=dt;f.type='lowpass';f.frequency.value=i?900:400;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(i?.022:.05,t+2.8);g.gain.setValueAtTime(i?.022:.05,t+dur-1);g.gain.linearRampToValueAtTime(0,t+dur+2.5);o.connect(f);f.connect(g);g.connect(musG);o.start(t);o.stop(t+dur+2.6)}})}
+function music(){let next=ac.currentTime+.3,bar=0;const BAR=8;
+ const tick=()=>{while(next<ac.currentTime+1.5){const ch=CH[bar%4];pad(ch,next,BAR);
+  let last=3;for(let st=0;st<BAR/.75;st++){if(Math.random()<(S.done?.55:.32)){last=Math.max(0,Math.min(MEL.length-1,last+(Math.random()*5|0)-2));bell(MEL[last],next+st*.75+Math.random()*.03,.075,musG,Math.random()*.8-.4)}}
+  next+=BAR;bar++}};
+ tick();setInterval(tick,400)}
+function ambience(){if(!ac||!AU.s)return;const r=Math.random();
+ if(S.scene==='lichtung'){if(r<.16)SFX.chirp(.025+Math.random()*.02)}
+ else if(S.scene==='teich'){if(r<.3)SFX.plip(.03+Math.random()*.03);else if(r<.34)SFX.croak(.04,ambG,.6)}
+ else{if(r<.18)SFX.rustle(.03+Math.random()*.04);else if(r<.22)SFX.chirp(.015)}}
+function setAudio(k,v){AU[k]=v;try{localStorage.setItem('mondspatz-audio',JSON.stringify(AU))}catch(e){}
+ if(ac){const t=ac.currentTime;if(k==='m')musG.gain.setTargetAtTime(v?.55:0,t,.4);else{sfxG.gain.setTargetAtTime(v?.9:0,t,.1);ambG.gain.setTargetAtTime(v?.6:0,t,.3)}}
+ drawAudioBtns()}
+function drawAudioBtns(){for(const[k,id,l]of[['m','tgM','Musik'],['s','tgS','Geräusche']]){const b=$(id);b.setAttribute('aria-pressed',AU[k]);b.textContent=`${l}: ${AU[k]?'an':'aus'}`}}
+addEventListener('pointerdown',audioInit);
+
+/* seeded random so scenery stays stable */
+const rnd=s=>()=>((s=Math.imul(s^s>>>15,1|s)+0x6D2B79F5|0,((s^s>>>7)>>>0)%10000)/10000);
+
+const canopy=(seed,x0,x1,y0)=>{const r=rnd(seed);let o='';for(let x=x0;x<x1;x+=28+r()*30){const cy=y0+r()*70,rr=38+r()*60;o+=`<circle cx="${x}" cy="${cy}" r="${rr}" />`;if(r()<.5)o+=`<circle cx="${x+r()*40}" cy="${cy+rr*.8}" r="${12+r()*22}" />`}return `<g fill="${DK}" filter="url(#soft)">${o}</g>`};
+const grass=(y,seed,fill=DK)=>{const r=rnd(seed);let d=`M0,625 L0,${y}`;for(let x=0;x<=1000;x+=5)d+=` L${x},${y-(r()<.3?4+r()*12:r()*3)}`;return `<path d="${d} L1000,625 Z" fill="${fill}"/>`};
+const motes=(seed,cx,cy,w,h)=>{const r=rnd(seed);let o='';for(let i=0;i<18;i++)o+=`<circle class="mote" cx="${cx+r()*w}" cy="${cy+r()*h}" r="${1+r()*1.8}" fill="#ffe9b0" style="animation-delay:${(r()*9).toFixed(1)}s"/>`;return o};
+const fog=(c,y,op)=>`<g class="drift" opacity="${op}"><ellipse cx="300" cy="${y}" rx="420" ry="70" fill="${c}" filter="url(#fog)"/></g><g class="drift2" opacity="${op}"><ellipse cx="760" cy="${y+30}" rx="380" ry="60" fill="${c}" filter="url(#fog)"/></g>`;
+const defs=sky=>`<defs>${sky}<filter id="soft"><feGaussianBlur stdDeviation="1.6"/></filter><filter id="far"><feGaussianBlur stdDeviation="5"/></filter><filter id="fog" x="-30%" y="-100%" width="160%" height="300%"><feGaussianBlur stdDeviation="28"/></filter><filter id="glow" x="-200%" y="-200%" width="500%" height="500%"><feGaussianBlur stdDeviation="6"/></filter></defs>`;
+const hit=(id,x,y,w,h)=>`<rect class="hs" data-id="${id}" x="${x}" y="${y}" width="${w}" height="${h}" fill="transparent"/>`;
+
+/* ---------- scenes ---------- */
+const SC={
+ eiche:{name:'Die alte Eiche',left:null,right:'lichtung',deerX:720,bird:300,draw:()=>defs(`<radialGradient id="sky" cx="15%" cy="35%" r="95%"><stop offset="0" stop-color="#f6c98a"/><stop offset=".25" stop-color="#e39a62"/><stop offset=".55" stop-color="#b0604a"/><stop offset=".85" stop-color="#5a2e28"/><stop offset="1" stop-color="#2a1614"/></radialGradient>`)+
+  `<rect width="1000" height="625" fill="url(#sky)"/>
+  <g class="hs" data-id="moon"><circle cx="170" cy="130" r="60" fill="#fff4dc" opacity=".25" filter="url(#glow)"/><circle cx="170" cy="130" r="34" fill="#fff4dc" opacity=".6"/><circle cx="183" cy="124" r="30" fill="#e7a275" opacity=".55"/></g>
+  <g fill="#6b3a2c" opacity=".55" filter="url(#far)"><rect x="80" y="230" width="30" height="330"/><rect x="900" y="200" width="40" height="360"/></g>
+  ${fog('#f3c08e',430,.5)}
+  <g class="hs" data-id="trunk"><path d="M330,570 C350,450 345,330 360,200 C365,150 380,90 400,40 L440,40 C445,110 450,170 455,230 C470,360 480,470 520,570 Z" fill="${DK}"/>
+  <path d="M440,180 C520,170 620,140 700,150 C760,155 820,140 860,120" stroke="${DK}" stroke-width="18" fill="none" stroke-linecap="round"/>
+  <path d="M700,150 C730,120 760,100 790,96" stroke="${DK}" stroke-width="8" fill="none" stroke-linecap="round"/>
+  <path d="M455,270 C520,262 560,258 600,262" stroke="${DK}" stroke-width="14" fill="none" stroke-linecap="round"/>
+  <path d="M360,240 C300,220 240,190 200,186" stroke="${DK}" stroke-width="12" fill="none" stroke-linecap="round"/></g>
+  ${canopy(7,0,1000,-30)}
+  <g class="hs" data-id="leaf"><path d="M860,120 C880,104 906,104 922,118 C904,132 880,134 860,120 Z" fill="${DK}"/>${S.f.dew||S.f.gaveDew?'':`<circle cx="900" cy="128" r="4.5" fill="#fff8e0" class="pulse"/><circle cx="900" cy="128" r="12" fill="#fff3c8" opacity=".5" filter="url(#glow)" class="pulse"/>`}<rect x="830" y="80" width="120" height="80" fill="transparent"/></g>
+  <g class="hs" data-id="owl" transform="translate(560,262)"><ellipse cx="0" cy="-34" rx="22" ry="32" fill="${DK}"/><circle cx="0" cy="-66" r="18" fill="${DK}"/><path d="M-15,-78 L-12,-94 L-4,-82 M15,-78 L12,-94 L4,-82" fill="${DK}"/>
+   ${S.f.owlTold?`<circle cx="-7" cy="-68" r="4.5" fill="#ffd36a"/><circle cx="7" cy="-68" r="4.5" fill="#ffd36a"/>`:`<path d="M-11,-68 h7 M4,-68 h7" stroke="#6b3a2c" stroke-width="1.6"/>`}<rect x="-30" y="-100" width="60" height="104" fill="transparent"/></g>
+  ${grass(560,11)}${motes(3,100,250,300,250)}`},
+ lichtung:{name:'Die Lichtung',left:'eiche',right:'teich',deerX:300,bird:470,draw:()=>defs(`<radialGradient id="sky" cx="6%" cy="58%" r="100%"><stop offset="0" stop-color="#fff1b0"/><stop offset=".1" stop-color="#ffc64e"/><stop offset=".3" stop-color="#f59a3a"/><stop offset=".55" stop-color="#d9784e"/><stop offset=".8" stop-color="#a45a44"/><stop offset="1" stop-color="#4a2a24"/></radialGradient>`)+
+  `<rect width="1000" height="625" fill="url(#sky)"/>
+  <g class="hs" data-id="sun"><circle cx="40" cy="360" r="140" fill="#fff0b0" opacity=".55" filter="url(#glow)"/><rect x="0" y="240" width="200" height="240" fill="transparent"/></g>
+  <g class="hs" data-id="moon"><circle cx="860" cy="70" r="40" fill="#fff4dc" opacity=".18" filter="url(#glow)"/><circle cx="860" cy="70" r="22" fill="#fff4dc" opacity=".38"/><rect x="820" y="30" width="80" height="80" fill="transparent"/></g>
+  <g fill="#7a4232" opacity=".55" filter="url(#far)"><path d="M790,560 C800,400 805,260 830,120 L870,120 C875,260 880,420 900,560 Z"/><path d="M890,560 C895,420 905,300 920,150 L955,150 C955,300 960,430 975,560 Z"/></g>
+  <g class="hs" data-id="far" opacity=".35" filter="url(#far)" transform="translate(560,520) scale(.42)">${deerShape('#5a2e26')}<rect x="-130" y="-370" width="300" height="380" fill="transparent"/></g>
+  ${fog('#ffd59a',440,.55)}
+  ${canopy(42,-40,1040,-40)}
+  <g fill="${DK}" opacity=".9"><rect x="985" y="0" width="20" height="560"/></g>
+  ${grass(555,5)}${motes(9,60,240,420,260)}`},
+ teich:{name:'Der Teich',left:'lichtung',right:null,deerX:200,bird:330,draw:()=>defs(`<radialGradient id="sky" cx="92%" cy="50%" r="100%"><stop offset="0" stop-color="#ffe2a0"/><stop offset=".14" stop-color="#f7b157"/><stop offset=".4" stop-color="#e07a52"/><stop offset=".7" stop-color="#9c4a48"/><stop offset="1" stop-color="#3a1e22"/></radialGradient><linearGradient id="water" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3a35a"/><stop offset="1" stop-color="#6a3028"/></linearGradient>`)+
+  `<rect width="1000" height="625" fill="url(#sky)"/>
+  <circle cx="960" cy="320" r="130" fill="#fff0b0" opacity=".5" filter="url(#glow)"/>
+  <g fill="#7a3e36" opacity=".5" filter="url(#far)"><rect x="120" y="180" width="26" height="380"/><rect x="180" y="220" width="20" height="340"/></g>
+  ${fog('#ffc9a0',450,.6)}
+  ${canopy(77,-40,520,-50)}
+  ${grass(540,23)}
+  <ellipse cx="600" cy="565" rx="360" ry="42" fill="url(#water)"/>
+  <path d="M320,560 h140 M520,572 h200 M700,556 h150 M400,580 h120" stroke="#ffd59a" stroke-width="1.5" opacity=".45"/>
+  <g class="hs" data-id="water">${S.f.gotSplinter?'':`<ellipse cx="610" cy="572" rx="26" ry="7" fill="#fff6d8" opacity=".8" class="pulse"/><ellipse cx="610" cy="572" rx="50" ry="14" fill="#fff2c4" opacity=".5" filter="url(#glow)" class="pulse"/>`}<rect x="480" y="540" width="250" height="60" fill="transparent"/></g>
+  <g class="hs" data-id="frog" transform="translate(830,545)"><ellipse cx="0" cy="6" rx="46" ry="14" fill="${DK}"/><ellipse cx="0" cy="-10" rx="24" ry="14" fill="${DK}"/><circle cx="-12" cy="-22" r="7" fill="${DK}"/><circle cx="12" cy="-22" r="7" fill="${DK}"/><path d="M-26,-2 l-10,8 M26,-2 l10,8" stroke="${DK}" stroke-width="5" stroke-linecap="round"/><rect x="-50" y="-40" width="100" height="60" fill="transparent"/></g>
+  <g class="hs" data-id="reeds">${reeds()}<rect x="230" y="380" width="120" height="180" fill="transparent"/></g>
+  ${motes(17,600,250,380,250)}`}
+};
+function reeds(){const r=rnd(31);let o='';for(let i=0;i<9;i++){const x=240+i*12+r()*8,h=100+r()*80,b=(r()-.5)*30;o+=`<path d="M${x},560 Q${x+b/2},${560-h/2} ${x+b},${560-h}" stroke="${DK}" stroke-width="3" fill="none"/>`;if(r()<.5)o+=`<ellipse cx="${x+b*.9}" cy="${560-h+18}" rx="4" ry="14" fill="${DK}"/>`}return o}
+
+/* deer drawn from simple shapes, feet at y=0, facing right */
+function deerShape(c=DK){return `<g fill="${c}" stroke="${c}"><ellipse cx="0" cy="-150" rx="95" ry="55" stroke="none"/><ellipse cx="-68" cy="-156" rx="46" ry="58" stroke="none"/><ellipse cx="58" cy="-146" rx="46" ry="52" stroke="none"/><ellipse cx="-112" cy="-184" rx="9" ry="17" stroke="none"/>
+ <path d="M52,-110 L58,-2 M76,-110 L84,0 M-84,-118 Q-96,-62 -80,0 M-56,-112 L-60,-2" stroke-width="13" stroke-linecap="round" fill="none"/>
+ <path d="M30,-182 L82,-170 L132,-266 L104,-288 Z" stroke="none"/>
+ <g class="head"><ellipse cx="120" cy="-286" rx="22" ry="18" stroke="none"/><ellipse cx="141" cy="-272" rx="14" ry="10" stroke="none"/>
+ <ellipse cx="94" cy="-302" rx="23" ry="9" transform="rotate(-28 94 -302)" stroke="none"/><ellipse cx="150" cy="-306" rx="21" ry="8" transform="rotate(24 150 -306)" stroke="none"/>
+ <path d="M110,-300 Q100,-330 110,-356 M104,-326 L92,-336 M128,-302 Q140,-330 132,-356 M136,-328 L148,-338" stroke-width="9" stroke-linecap="round" fill="none"/></g></g>`}
+$('deer').innerHTML=deerShape()+'<rect x="-130" y="-370" width="300" height="380" fill="transparent"/>';
+
+/* ---------- state ---------- */
+const fresh=()=>({scene:'lichtung',inv:[],sel:null,f:{},bird:null,started:false,done:false});
+let S=fresh();
+window.claude?.hot?.snapshot?.(()=>S);
+
+const ITEMS={dew:{name:'Tautropfen',icon:`<svg viewBox="0 0 32 32"><path d="M16,4 C16,4 7,15 7,21 a9,9 0 0 0 18,0 C25,15 16,4 16,4 Z" fill="#cfe9ff" opacity=".9"/><circle cx="12.5" cy="20" r="2.5" fill="#fff"/></svg>`},
+ splinter:{name:'Mondsplitter',icon:`<svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="13" fill="#fff3c8" opacity=".25"/><path d="M11,5 L22,9 L19,27 L9,20 Z" fill="#fff6dc"/><path d="M11,5 L19,27" stroke="#e8c98f" stroke-width="1"/></svg>`}};
+
+/* ---------- dialogue ---------- */
+let Q=[],after=null;
+function say(lines,then){Q=lines.slice();after=then||null;next()}
+function next(){if(!Q.length){const a=after;after=null;a&&a();return}
+ const [w,t,fx]=Q.shift();fx&&fx();$('who').textContent=w;$('line').textContent=t;$('more').textContent=Q.length||after?'weiter ›':'';}
+$('box').onclick=()=>{if(Q.length||after)next()};
+
+/* ---------- rendering ---------- */
+const deerHere=()=>S.f.deerFollows||S.scene==='lichtung';
+function render(){
+ const sc=SC[S.scene];
+ $('bg').innerHTML=sc.draw();
+ $('scName').textContent=sc.name;
+ $('navL').hidden=!sc.left||S.done;$('navR').hidden=!sc.right||S.done;
+ const d=$('deer');d.style.display=deerHere()?'':'none';
+ d.setAttribute('transform',`translate(${sc.deerX},560)`);
+ placeBird();
+ $('rimFlood').setAttribute('flood-opacity',S.inv.includes('splinter')?'.95':'.4');
+ inv();
+}
+function birdHome(){const sc=SC[S.scene];return S.f.deerFollows?{x:sc.deerX+6,y:353}:{x:S.bird??sc.bird,y:556}}
+function placeBird(p=birdHome()){$('bird').setAttribute('transform',`translate(${p.x},${p.y})`);cur=p}
+let cur={x:0,y:0},busy=false;
+function hop(to,ms=450){SFX.hop();return new Promise(res=>{const from={...cur},t0=performance.now(),arc=Math.min(60,20+Math.abs(to.x-from.x)/6);
+ const step=t=>{let k=Math.min(1,(t-t0)/ms);const x=from.x+(to.x-from.x)*k,y=from.y+(to.y-from.y)*k-Math.sin(k*Math.PI)*arc;placeBird({x,y});k<1?requestAnimationFrame(step):(placeBird(to),res())};requestAnimationFrame(step)})}
+function inv(){const el=$('inv');
+ el.innerHTML='<span class="lab">Bei dir:</span>'+(S.inv.length?S.inv.map(k=>`<button class="it" data-k="${k}" aria-pressed="${S.sel===k}">${ITEMS[k].icon}${ITEMS[k].name}</button>`).join(''):'<span class="empty">nichts als ein bisschen Mut</span>');
+ el.querySelectorAll('.it').forEach(b=>b.onclick=()=>{S.sel=S.sel===b.dataset.k?null:b.dataset.k;inv();if(S.sel){SFX.select();say([['',`${ITEMS[S.sel].name} in der Kralle. Tipp auf etwas, um ihn dort zu benutzen.`]])}})}
+function give(k){SFX.sparkle();S.inv.push(k);S.sel=null;render()}
+function take(k){S.inv=S.inv.filter(x=>x!==k);S.sel=null;render()}
+
+/* ---------- story ---------- */
+const H='Hirsch',M='Mondspatz',F='Frosch',E='Eule',N='';
+function act(id){
+ const f=S.f,sel=S.sel,has=k=>S.inv.includes(k);
+ if(sel==='splinter'&&(id==='deer'||id==='sun')){
+  if(S.scene!=='lichtung')return say([[M,'Nicht hier. Die Eule sprach von der Lichtung, dort wo der Nebel am dichtesten ist.']]);
+  if(!f.owlTold)return say([[M,'Ich halte den Splitter hoch. Er glimmt kurz – und nichts geschieht. Vielleicht weiß jemand, wie es geht.']]);
+  if(!f.deerFollows)return say([[M,'Ich komme nicht hoch genug. Ich bräuchte einen Rücken, auf dem ich stehen kann.']]);
+  return finale();
+ }
+ if(sel&&id!=='frog'){S.sel=null;inv();return say([[M,'Das passt hier nicht.']])}
+ switch(id){
+ case 'deer':
+  if(!f.metDeer){f.metDeer=1;return say([[H,'Na, kleiner Vogel. Du glimmst ja wie ein Stern, der gleich ausgeht.',SFX.snort],[M,'Ich bin der Mondspatz. Heute Nacht bin ich vom Mond gefallen – und mein Splitter Mondlicht mit mir.'],[H,'Etwas Helles ist in den Teich gefallen, drüben rechts. Ich hab es zischen hören.']])}
+  if(f.knowsLeaf&&!f.deerFollows)return say([[M,'Am höchsten Blatt der alten Eiche hängt ein Tautropfen. Ohne Mondlicht komme ich nicht hinauf.'],[H,'Dann spring auf meinen Rücken. Ich bin groß, und ich habe Zeit, bis die Sonne ganz oben steht.',SFX.snort]],()=>{f.deerFollows=1;hop(birdHome(),600).then(()=>{render();say([[N,'Der Hirsch trägt dich jetzt. Wohin du gehst, geht er mit.']])})});
+  if(f.owlTold)return say([[H,'Ich stehe still, so lange du brauchst. Halt deinen Splitter ins Licht.']]);
+  return say([[H,'Der Nebel ist dicht heute. Und der Mond sinkt schon.']]);
+ case 'far':return say([[N,'Ein zweiter Hirsch, halb im Nebel. Er schaut nur zu.']]);
+ case 'sun':return say([[M,'Die Sonne kriecht durch den Nebel. Noch ist der Mond nicht ganz verschwunden.']]);
+ case 'moon':return say([[M,S.scene==='eiche'?'Der Mond sinkt hinter die Bäume. Viel Zeit bleibt nicht.':'Da oben, blass wie eine Erinnerung: zu Hause.']]);
+ case 'trunk':return say([[N,'Die alte Eiche. Sie ist älter als jeder Nebel, an den sich der Wald erinnert.']]);
+ case 'reeds':return say([[N,'Schilf, das im Morgenwind flüstert. Es flüstert nichts Hilfreiches.']]);
+ case 'water':
+  if(f.gotSplinter)return say([[N,'Ringe auf dem Wasser, sonst nichts mehr.']]);
+  f.seenSplinter=1;return say([[M,'Da unten glimmt er – mein Mondsplitter! Aber ich kann nicht tauchen.']]);
+ case 'frog':
+  if(sel==='dew'){take('dew');f.gaveDew=1;f.gotSplinter=1;return say([[F,'Ahh. Kühl wie eine Mondnacht. Na gut, Abmachung ist Abmachung.',()=>SFX.croak()],[N,'Platsch! Der Frosch verschwindet im Teich … und taucht mit etwas Leuchtendem im Maul wieder auf.',SFX.splash]],()=>{give('splinter');say([[M,'Mein Splitter! Ich spüre, wie das Mondlicht zurück in meine Federn kriecht. Aber für den Heimweg reicht es nicht.']])})}
+  if(sel){S.sel=null;inv();return say([[F,'Quak? Damit kann ich nichts anfangen.',()=>SFX.croak()]])}
+  if(f.gotSplinter)return say([[F,'Gute Heimreise, Federball. Grüß den Mond.',()=>SFX.croak()]]);
+  f.knowsLeaf=1;return say([[F,'Quak. Du willst den hellen Stein da unten? Ich tauche für dich.',()=>SFX.croak()],[F,'Aber meine Haut ist trocken vom langen Nebelwarten. Bring mir den Tautropfen vom höchsten Blatt der alten Eiche. Der ist der kühlste von allen.']]);
+ case 'leaf':
+  if(f.dew||f.gaveDew)return say([[N,'Ein leeres Blatt, das sich im Wind dreht.']]);
+  if(!f.deerFollows){f.knowsLeaf=1;return say([[M,'Ganz oben glitzert ein Tautropfen. Ohne Mondlicht tragen mich meine Flügel nicht so hoch.']])}
+  busy=true;return say([[N,'Der Hirsch reckt den Hals. Vom Geweih aus ist es nur noch ein Sprung …']],async()=>{await hop({x:892,y:122},700);f.dew=1;SFX.sparkle();S.inv.push('dew');await hop(birdHome(),700);busy=false;render();say([[M,'Ein Tautropfen, kühl und rund. Der Frosch wird sich freuen.']])});
+ case 'owl':
+  if(!has('splinter')&&!f.owlTold)return say([[N,'Die Eule schläft. Ganz leise murmelt sie: „Huu … nicht vor dem Mond …“',SFX.snore]]);
+  f.owlTold=1;render();return say([[E,'Huu. Du trägst Mondlicht bei dir, das weckt mich jedes Mal.',()=>SFX.hoot()],[E,'Hör zu, Kleiner. Halt den Splitter in den ersten Sonnenstrahl – auf dem Rücken des Hirsches, auf der Lichtung, wo der Nebel am dichtesten ist.'],[E,'Licht trifft Licht, und der Nebel wird zur Treppe. Beeil dich, der Mond wartet nicht.']]);
+ }
+}
+
+async function finale(){
+ busy=true;S.sel=null;inv();
+ const fx=$('fx');
+ fx.innerHTML=`<defs><linearGradient id="beam" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff1b0" stop-opacity=".9"/><stop offset="1" stop-color="#fff1b0" stop-opacity="0"/></linearGradient><filter id="g2"><feGaussianBlur stdDeviation="4"/></filter></defs>
+ <polygon points="40,330 40,390 ${cur.x},${cur.y-8} ${cur.x},${cur.y-20}" fill="url(#beam)" opacity="0" style="transition:opacity 1.6s" id="beamP"/>
+ <path id="stair" d="M${cur.x},${cur.y-14} C${cur.x+120},${cur.y-160} ${700},${260} 860,70" stroke="#fff4d0" stroke-width="5" fill="none" stroke-linecap="round" filter="url(#g2)" stroke-dasharray="1400" stroke-dashoffset="1400" style="transition:stroke-dashoffset 2.6s ease-in-out"/>`;
+ await new Promise(r=>say([[N,'Du hebst den Splitter in den ersten Sonnenstrahl …']],r));
+ $('beamP').getBoundingClientRect();$('beamP').style.opacity='1';SFX.swell();
+ await new Promise(r=>setTimeout(r,1400));
+ $('stair').style.strokeDashoffset='0';SFX.stairs();
+ say([[N,'… und der Nebel über der Lichtung wird zu einer Treppe aus Licht.']]);
+ await new Promise(r=>setTimeout(r,2700));
+ const p=$('stair'),L=p.getTotalLength(),t0=performance.now(),ms=3800;
+ await new Promise(res=>{const step=t=>{const k=Math.min(1,(t-t0)/ms),e=k<.5?2*k*k:1-((-2*k+2)**2)/2,pt=p.getPointAtLength(e*L);placeBird({x:pt.x,y:pt.y+6});k<1?requestAnimationFrame(step):res()};requestAnimationFrame(step)});
+ S.done=true;busy=false;SFX.home();ending();
+}
+function ending(){
+ $('over').hidden=false;
+ $('over').innerHTML=`<div><h2>Zu Hause</h2><p>Der Mondspatz ist zurück. Und an jedem Morgen, an dem der Nebel über der Lichtung liegt, sitzt er für einen Augenblick auf dem Rücken eines alten Freundes – genau dort, wo das erste Licht hinfällt.</p><button class="go" id="again">Noch einmal spielen</button></div>`;
+ $('again').onclick=restart;
+}
+function intro(){
+ $('over').hidden=false;
+ $('over').innerHTML=`<div><h2>Vom Mond gefallen</h2><p>In der Nacht ist ein kleiner Spatz vom Mond gefallen. Jetzt dämmert es, der Mond sinkt – und mit ihm der Weg nach Hause. Tippe auf alles, was dir auffällt.</p><button class="go" id="start">Los geht’s</button></div>`;
+ $('start').onclick=()=>{audioInit();S.started=true;$('over').hidden=true;say([[M,'Autsch. Gras, Nebel, und alles riecht nach Erde. Wo bin ich hier?'],[N,'Ein Hirsch steht ganz still im Gegenlicht. Vielleicht weiß er etwas.']])};
+}
+function restart(){S=fresh();$('fx').innerHTML='';$('over').hidden=true;render();intro()}
+
+/* ---------- input ---------- */
+stage.addEventListener('click',e=>{
+ if(busy||S.done||!S.started)return;
+ if(Q.length||after){next();return}
+ const h=e.target.closest('.hs');
+ if(h){const id=h.dataset.id;
+  if(!S.f.deerFollows&&id!=='moon'&&id!=='sun'&&id!=='leaf'&&id!=='owl'){
+   const r=h.getBBox?h.getBBox():null;
+   if(r&&h.ownerSVGElement){const pt=$('actors').createSVGPoint();pt.x=r.x+r.width/2;pt.y=r.y;const q=pt.matrixTransform(h.getScreenCTM()).matrixTransform($('actors').getScreenCTM().inverse());const x=Math.max(40,Math.min(960,q.x+(id==='deer'?-150:-60)));S.bird=x;hop({x,y:556}).then(()=>act(id));return}
+  }
+  act(id);return}
+ if(!S.f.deerFollows&&e.target.closest('#stage svg')){const svg=$('actors'),pt=svg.createSVGPoint();pt.x=e.clientX;pt.y=e.clientY;const p=pt.matrixTransform(svg.getScreenCTM().inverse());S.bird=Math.max(40,Math.min(960,p.x));hop({x:S.bird,y:556})}
+});
+const go=dir=>{if(busy||S.done||!S.started)return;Q=[];after=null;const to=SC[S.scene][dir];if(!to)return;S.scene=to;S.bird=null;S.sel=null;SFX.whoosh();render();say([[N,{eiche:'Die alte Eiche. Oben im Geäst schläft jemand.',lichtung:'Zurück auf der Lichtung. Das Licht wird wärmer.',teich:'Ein stiller Teich. Irgendwo quakt es verschlafen.'}[to]]])};
+$('navL').onclick=e=>{e.stopPropagation();go('left')};
+$('navR').onclick=e=>{e.stopPropagation();go('right')};
+addEventListener('keydown',e=>{if(e.key==='ArrowLeft')go('left');if(e.key==='ArrowRight')go('right');if(e.key===' '&&(Q.length||after)){e.preventDefault();next()}});
+$('reset').onclick=restart;
+$('tgM').onclick=()=>{audioInit();setAudio('m',!AU.m)};
+$('tgS').onclick=()=>{audioInit();setAudio('s',!AU.s)};
+drawAudioBtns();
+
+/* boot (restores progress after a page update) */
+const start=d=>{if(d&&d.scene){S=Object.assign(fresh(),d)}render();
+ if(S.done)ending();else if(!S.started)intro();else say([[N,'Weiter geht’s. Der Mond ist noch nicht ganz weg.']])};
+const ov=document.createElement('div');ov.id='over';ov.hidden=true;stage.appendChild(ov);
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+}
+</script>
+</body>
+</html>
