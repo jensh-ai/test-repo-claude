@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stimmen orten und trennen</title>
+<style>
+	:root {
+		--bg: #f6f7f9; --fg: #1c1f24; --muted: #5c6370; --card: #fff;
+		--border: #d9dde3; --accent: #2563eb; --on-accent: #fff; --err: #b91c1c;
+		--a: #5b4fc7; --b: #b8461f;
+	}
+	@media (prefers-color-scheme: dark) {
+		:root {
+			--bg: #14161a; --fg: #e6e8eb; --muted: #9aa1ab; --card: #1d2026;
+			--border: #333842; --accent: #60a5fa; --on-accent: #0b1220; --err: #f87171;
+			--a: #b9b2ff; --b: #ffab8a;
+		}
+	}
+	* { box-sizing: border-box; }
+	body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, sans-serif; }
+	main { max-width: 720px; margin: 0 auto; }
+	h1 { font-size: 1.3rem; margin: 0 0 4px; }
+	h2 { font-size: 1.05rem; margin: 24px 0 8px; }
+	p { margin: 0 0 12px; }
+	.muted { color: var(--muted); font-size: .87rem; }
+	.error { color: var(--err); font-size: .87rem; min-height: 1.3em; margin: 0; }
+	#room {
+		display: block; width: 100%; aspect-ratio: 5 / 4; border-radius: 8px; background: #0d0e22;
+		touch-action: none; user-select: none; -webkit-user-select: none;
+		-webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; cursor: grab;
+	}
+	#room:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+	.found {
+		background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+		padding: 10px 12px; margin: 8px 0 12px; font-variant-numeric: tabular-nums;
+	}
+	.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-bottom: 8px; }
+	.grid label, .field > span:first-child { font-size: .87rem; color: var(--muted); }
+	.quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+	.quick button::before { content: "▶ "; }
+	.quick button[aria-pressed=true]::before { content: "■ "; }
+	select, button {
+		font: inherit; font-size: .93rem; min-height: 44px; width: 100%; padding: 6px 8px;
+		border-radius: 6px; border: 1px solid var(--border); background: var(--card); color: var(--fg);
+	}
+	button { cursor: pointer; }
+	button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+	.slider label { display: flex; justify-content: space-between; gap: 12px; }
+	.slider output { font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+	input[type=range] { width: 100%; height: 32px; margin: 0 0 4px; accent-color: var(--accent); }
+	.row { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 0 10px; align-items: center; margin-bottom: 10px; }
+	.row button { height: 56px; padding: 0; font-size: 1.1rem; }
+	.row .cap { grid-column: 2; display: flex; justify-content: space-between; gap: 8px; font-size: .87rem; }
+	.row .cap span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+	.strip { position: relative; height: 56px; border-radius: 4px; overflow: hidden; background: #0d0e22; }
+	.strip canvas { width: 100%; height: 100%; display: block; }
+	.strip i { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; left: 0; display: none; }
+	.A { color: var(--a); font-weight: 600; } .B { color: var(--b); font-weight: 600; }
+	a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+	<h1>Stimmen orten und trennen</h1>
+	<p class="muted">Zwei Stimmen klingen gleichzeitig im Raum (5 × 4 m). Aus den Aufnahmen der Mikrofone berechnet die Seite, wo sie sind und was jede einzeln sagt. Punkte lassen sich ziehen.</p>
+
+	<canvas id="room" tabindex="0" role="img" aria-label="Karte des Raums"></canvas>
+	<div class="found" id="found">Rechne …</div>
+	<div class="quick">
+		<button id="quick-micA" aria-pressed="false">Gemisch</button>
+		<button id="quick-recA" aria-pressed="false">nur A</button>
+		<button id="quick-recB" aria-pressed="false">nur B</button>
+	</div>
+
+	<div class="grid">
+		<div><label for="soundA">Klang von <span class="A">A</span></label><select id="soundA"></select></div>
+		<div><label for="soundB">Klang von <span class="B">B</span></label><select id="soundB"></select></div>
+		<div><label for="micCount">Mikrofone</label><select id="micCount"><option>3</option><option selected>4</option><option>6</option></select></div>
+		<div><label for="view">Karte</label><select id="view"><option value="own">Fingerabdruck</option><option value="total">Summe</option></select></div>
+	</div>
+	<p class="error" id="error" aria-live="polite"></p>
+
+	<div class="slider"><label for="win">Zeitfenster der Karte <output id="winOut"></output></label>
+		<input type="range" id="win" min="1" max="6" step="1" value="6"></div>
+	<div class="slider"><label for="beta">Echo der Wände <output id="betaOut"></output></label>
+		<input type="range" id="beta" min="0" max="90" step="5" value="30"></div>
+	<div class="slider"><label for="snr">Rauschabstand <output id="snrOut"></output></label>
+		<input type="range" id="snr" min="0" max="50" step="5" value="30"></div>
+	<div class="slider"><label for="clock">Taktfehler <output id="clockOut"></output></label>
+		<input type="range" id="clock" min="0" max="500" step="10" value="20"></div>
+
+	<h2>Anhören</h2>
+	<div style="margin-bottom:12px"><label class="muted" for="method">Rekonstruktion</label>
+		<select id="method">
+			<option value="sum">Verschieben und addieren</option>
+			<option value="separate" selected>Andere Stimme auslöschen</option>
+			<option value="mask">Auslöschen + Fingerabdruck</option>
+		</select></div>
+	<div id="tracks"></div>
+	<p class="muted">Die Bilder zeigen Frequenz (bis 5 kHz) über Zeit. Die dB-Zahl sagt, wie viel lauter die gewünschte Stimme gegenüber der anderen ist.</p>
+
+	<h2>Was hier echt ist</h2>
+	<p class="muted">Echt berechnet sind Korrelation, Ortung und Trennung. Sie kennen nur die gemischten Aufnahmen, die Mikrofonpositionen und die Zahl der Stimmen. Simuliert ist der Raum: vier Wände mit Echos bis zur vierten Reflexion, ohne Decke, Boden und Möbel, und die Stimmen stehen still. Eigene Aufnahmen bleiben auf deinem Gerät.</p>
+	<p class="muted"><a href="../">Einfache Karte der Hyperbeln</a> · <a href="https://github.com/jensh-ai/test-repo-claude/tree/main/schallortung/stimmen">Quellcode auf GitHub</a></p>
+</main>
+
+<script src="dsp.js"></script>
+<script>
+"use strict";
+
+const ROOM = {w: 5, h: 4};
+const MARGIN = 0.2, MIN_DIST = 0.3;	// m
+const MAP_W = 125, MAP_H = 100, SPEC_H = 64;	// must match worker.js
+const DURATION = LOOP / SAMPLE_RATE;
+const COLORS = {A: [150, 138, 255], B: [255, 130, 75]};
+const LIGHT = {A: "#c9c3ff", B: "#ffc0a4"};
+
+const points = {
+	M1: {x: 0.5, y: 3.6}, M2: {x: 4.5, y: 3.5}, M3: {x: 0.6, y: 0.4},
+	M4: {x: 4.4, y: 0.5}, M5: {x: 2.4, y: 0.3}, M6: {x: 2.6, y: 3.7},
+	A: {x: 1.7, y: 2.4}, B: {x: 3.3, y: 1.5},
+};
+
+const $ = id => document.getElementById(id);
+const comma = (v, d) => v.toFixed(d).replace(".", ",");
+const micNames = () => ["M1", "M2", "M3", "M4", "M5", "M6"].slice(0, +$("micCount").value);
+const windowFrames = () => 2 ** $("win").value;
+
+// ---- Worker: one request at a time, only the latest state matters ----
+
+const worker = new Worker("worker.js");
+let busy = false, nextId = 0;
+const dirty = {scene: true, map: false, separate: true};
+let result = null, tracks = null;
+
+function pump() {
+	if (busy)
+		return;
+	const type = dirty.scene ? "scene" : dirty.map ? "map" : dirty.separate && !drag ? "separate" : null;
+	if (!type)
+		return;
+	dirty[type] = false;
+	if (type === "scene")
+		dirty.map = false;
+	busy = true;
+	worker.postMessage({
+		type, id: ++nextId, room: ROOM, frames: currentFrames(), method: $("method").value,
+		mics: micNames().map(n => points[n]), voices: [points.A, points.B],
+		beta: $("beta").value / 100, snr: +$("snr").value, clock: $("clock").value * 1e-6,
+	});
+}
+
+worker.onmessage = ({data}) => {
+	busy = false;
+	if (data.type === "separate") {
+		if (!dirty.scene && !dirty.separate) {
+			tracks = data.tracks;
+			showTracks();
+		}
+	} else {
+		result = data;
+		showResult();
+	}
+	pump();
+};
+worker.onerror = e => {
+	$("error").textContent = "Berechnung fehlgeschlagen: " + (e.message || "Worker nicht geladen");
+};
+
+function sceneChanged() {
+	dirty.scene = dirty.separate = true;
+	pump();
+}
+
+function currentFrames() {
+	const n = windowFrames();
+	if (n >= FRAMES)
+		return Array.from({length: FRAMES}, (_, i) => i);
+	const first = Math.round(playPosition() * SAMPLE_RATE / HOP - (n + 1) / 2) + FRAMES;
+	return Array.from({length: n}, (_, i) => (first + i) % FRAMES);
+}
+
+// ---- Map ----
+
+const room = $("room"), ctx = room.getContext("2d");
+const mapCanvas = document.createElement("canvas");
+mapCanvas.width = MAP_W;
+mapCanvas.height = MAP_H;
+const mapCtx = mapCanvas.getContext("2d"), mapImage = mapCtx.createImageData(MAP_W, MAP_H);
+let selected = "A", drag = null;
+
+function renderMap() {
+	const d = mapImage.data, own = $("view").value === "own";
+	for (let i = 0, o = 0; i < MAP_W * MAP_H; i++, o += 4) {
+		if (own) {
+			const a = result.own[0][i] ** 0.8, b = result.own[1][i] ** 0.8;
+			for (let c = 0; c < 3; c++)
+				d[o + c] = [13, 14, 34][c] + a * COLORS.A[c] + b * COLORS.B[c];
+		} else {
+			const v = result.total[i] ** 0.8;
+			d[o] = 13 + 330 * v; d[o + 1] = 14 + 240 * v * v; d[o + 2] = 34 + 110 * v;
+		}
+		d[o + 3] = 255;
+	}
+	mapCtx.putImageData(mapImage, 0, 0);
+}
+
+function drawRoom() {
+	const cssW = room.clientWidth, dpr = Math.min(window.devicePixelRatio || 1, 3);
+	const w = Math.round(cssW * dpr), h = Math.round(w * ROOM.h / ROOM.w);
+	if (room.width !== w || room.height !== h) {
+		room.width = w;
+		room.height = h;
+	}
+	ctx.setTransform(w / ROOM.w, 0, 0, w / ROOM.w, 0, 0);	// draw in meters
+	const px = ROOM.w / cssW;
+	ctx.drawImage(mapCanvas, 0, 0, ROOM.w, ROOM.h);
+	ctx.textAlign = "center";
+	ctx.textBaseline = "middle";
+	ctx.lineJoin = "round";
+	for (const n of micNames()) {
+		const p = points[n];
+		ctx.fillStyle = "#e4e6ea";
+		ctx.fillRect(p.x - 13 * px, p.y - 11 * px, 26 * px, 22 * px);
+		ctx.lineWidth = 3 * px;
+		ctx.strokeStyle = n === selected ? "#60a5fa" : "#0d0e22";
+		ctx.strokeRect(p.x - 13 * px, p.y - 11 * px, 26 * px, 22 * px);
+		ctx.fillStyle = "#14151f";
+		ctx.font = `600 ${13 * px}px system-ui, sans-serif`;
+		ctx.fillText(n, p.x, p.y + px);
+	}
+	["A", "B"].forEach((n, v) => {
+		const p = points[n], side = p.x > ROOM.w - 0.6 ? -1 : 1;
+		ctx.strokeStyle = LIGHT[n];
+		ctx.lineWidth = (n === selected ? 3.5 : 2) * px;
+		ctx.beginPath();
+		ctx.arc(p.x, p.y, 13 * px, 0, 2 * Math.PI);
+		ctx.stroke();
+		ctx.font = `700 ${16 * px}px system-ui, sans-serif`;
+		ctx.lineWidth = 4 * px;
+		ctx.strokeStyle = "#0d0e22";
+		ctx.strokeText(n, p.x + side * 31 * px, p.y);
+		ctx.fillStyle = LIGHT[n];
+		ctx.fillText(n, p.x + side * 31 * px, p.y);
+		if (!result)
+			return;
+		const q = result.places[v];
+		ctx.setLineDash([5 * px, 4 * px]);
+		ctx.lineWidth = 2.5 * px;
+		ctx.strokeStyle = LIGHT[n];
+		ctx.beginPath();
+		ctx.arc(q.x, q.y, 21 * px, 0, 2 * Math.PI);
+		ctx.stroke();
+		ctx.setLineDash([]);
+	});
+}
+
+function showResult() {
+	renderMap();
+	drawRoom();
+	const e = ["A", "B"].map((n, v) => {
+		const err = dist(result.places[v], points[n]) * 100;
+		return `${n} ${err < 10 ? comma(err, 1) : Math.round(err)} cm`;
+	});
+	$("found").textContent = "Ortungsfehler: " + e.join(" · ");
+	room.setAttribute("aria-label", "Karte des Raums. Ortungsfehler: " + e.join(", "));
+}
+
+// ---- Tracks and playback ----
+
+const TRACKS = [["micA", "A", "Mikrofon"], ["recA", "A", "rekonstruiert"], ["origA", "A", "Original"],
+	["micB", "B", "Mikrofon"], ["recB", "B", "rekonstruiert"], ["origB", "B", "Original"]];
+let audio = null, player = null, playing = null, startedAt = 0, pausedAt = 0;
+
+for (const [key] of TRACKS) {
+	const row = document.createElement("div");
+	row.className = "row";
+	row.innerHTML = `<div class="cap"><span id="name-${key}"></span><span id="db-${key}"></span></div>
+		<button id="play-${key}" aria-pressed="false">▶</button>
+		<div class="strip"><canvas id="spec-${key}" width="${FRAMES}" height="${SPEC_H}"></canvas><i id="head-${key}"></i></div>`;
+	$("tracks").append(row);
+	$("play-" + key).addEventListener("click", () => toggle(key));
+}
+
+function showTracks() {
+	for (const [key, voice, label] of TRACKS) {
+		const t = tracks[key], c = $("spec-" + key).getContext("2d"), img = c.createImageData(FRAMES, SPEC_H);
+		const color = label === "Mikrofon" ? [225, 225, 235] : COLORS[voice];
+		for (let i = 0; i < t.spectrogram.length; i++) {
+			const v = (t.spectrogram[i] / 255) ** 1.5;
+			for (let k = 0; k < 3; k++)
+				img.data[i * 4 + k] = [13, 14, 34][k] * (1 - v) + color[k] * v;
+			img.data[i * 4 + 3] = 255;
+		}
+		c.putImageData(img, 0, 0);
+		$("name-" + key).innerHTML = label === "Mikrofon" ?
+			`Aufnahme M${t.mic + 1}, am nächsten an <b class="${voice}">${voice}</b>` : `<b class="${voice}">${voice}</b> ${label}`;
+		const text = $("name-" + key).textContent;
+		$("play-" + key).setAttribute("aria-label", text + " abspielen");
+		$("db-" + key).textContent = t.db === null ? "" : comma(t.db, 0) + " dB";
+	}
+	if (playing)
+		start(playing);	// continue with the new sound at the same position
+}
+
+// Buttons below the map for the most interesting tracks
+for (const key of ["micA", "recA", "recB"])
+	$("quick-" + key).addEventListener("click", () => toggle(key));
+
+function markPlaying(key, on) {
+	for (const id of ["play-" + key, "quick-" + key])
+		if ($(id))
+			$(id).setAttribute("aria-pressed", String(on));
+	$("play-" + key).textContent = on ? "■" : "▶";
+	$("head-" + key).style.display = on ? "block" : "none";
+}
+
+function playPosition() {
+	return playing ? (audio.currentTime - startedAt) % DURATION : pausedAt;
+}
+
+function stop() {
+	if (!playing)
+		return;
+	pausedAt = playPosition();
+	player.stop();
+	markPlaying(playing, false);
+	playing = null;
+}
+
+function start(key) {
+	stop();
+	audio = audio || new AudioContext();
+	audio.resume();
+	const buffer = audio.createBuffer(1, LOOP, SAMPLE_RATE);
+	buffer.copyToChannel(tracks[key].samples, 0);
+	player = audio.createBufferSource();
+	player.buffer = buffer;
+	player.loop = true;
+	player.connect(audio.destination);
+	player.start(0, pausedAt);
+	startedAt = audio.currentTime - pausedAt;
+	playing = key;
+	markPlaying(key, true);
+	requestAnimationFrame(tick);
+}
+
+function toggle(key) {
+	if (!tracks)
+		return;
+	if (playing === key)
+		stop();
+	else
+		start(key);
+}
+
+let ticking = false;
+function tick() {
+	if (ticking)
+		return;
+	ticking = true;
+	const loop = () => {
+		if (!playing) {
+			ticking = false;
+			return;
+		}
+		$("head-" + playing).style.left = playPosition() / DURATION * 100 + "%";
+		if (windowFrames() < FRAMES && !busy) {
+			dirty.map = true;
+			pump();
+		}
+		requestAnimationFrame(loop);
+	};
+	loop();
+}
+
+// ---- Sounds and own recordings ----
+
+const chosen = {A: "low", B: "high"};
+
+async function record(voice) {
+	const stream = await navigator.mediaDevices.getUserMedia({
+		audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: false},
+	});
+	try {
+		const recorder = new MediaRecorder(stream), chunks = [];
+		recorder.ondataavailable = e => chunks.push(e.data);
+		const done = new Promise(resolve => { recorder.onstop = resolve; });
+		recorder.start();
+		for (let left = Math.ceil(DURATION); left > 0; left--) {
+			$("error").textContent = `Aufnahme für ${voice} läuft, noch ${left} s – sprich jetzt.`;
+			await new Promise(resolve => setTimeout(resolve, 1000));
+		}
+		recorder.stop();
+		await done;
+		$("error").textContent = "";
+		// Decoding in a 16 kHz context also resamples
+		const offline = new OfflineAudioContext(1, LOOP, SAMPLE_RATE);
+		const decoded = (await offline.decodeAudioData(await new Blob(chunks).arrayBuffer())).getChannelData(0);
+		const samples = new Float32Array(LOOP), fade = 800;
+		const n = Math.min(LOOP, decoded.length);
+		for (let i = 0; i < n; i++)
+			samples[i] = decoded[i] * Math.min(1, i / fade, (n - i) / fade);
+		return samples;
+	} finally {
+		stream.getTracks().forEach(t => t.stop());
+	}
+}
+
+for (const [v, name] of ["A", "B"].entries()) {
+	const select = $("sound" + name);
+	for (const key in SOUNDS)
+		select.add(new Option(SOUNDS[key].name, key));
+	select.add(new Option("Eigene Aufnahme …", "own"));
+	select.value = chosen[name];
+	worker.postMessage({type: "source", voice: v, sound: chosen[name]});
+	select.addEventListener("change", async () => {
+		$("error").textContent = "";
+		if (select.value !== "own") {
+			chosen[name] = select.value;
+			worker.postMessage({type: "source", voice: v, sound: select.value});
+			sceneChanged();
+			return;
+		}
+		stop();
+		$("soundA").disabled = $("soundB").disabled = true;
+		try {
+			const samples = await record(name);
+			if (samples.every(x => Math.abs(x) < 1e-4))
+				throw new Error("nur Stille aufgenommen");
+			worker.postMessage({type: "source", voice: v, samples});
+			chosen[name] = "own";
+			sceneChanged();
+		} catch (e) {
+			$("error").textContent = "Aufnahme nicht möglich: " + (e.name === "NotAllowedError" ? "Mikrofon nicht erlaubt" : e.message);
+		}
+		$("soundA").disabled = $("soundB").disabled = false;
+		select.value = chosen[name];
+	});
+}
+
+// ---- Controls ----
+
+function showValues() {
+	const n = windowFrames();
+	$("winOut").textContent = n >= FRAMES ? "ganze Aufnahme" : comma((n + 1) * HOP / SAMPLE_RATE, 1) + " s";
+	$("betaOut").textContent = $("beta").value + " % je Wand";
+	$("snrOut").textContent = $("snr").value + " dB";
+	$("clockOut").textContent = "bis ± " + $("clock").value + " µs";
+}
+
+for (const id of ["beta", "snr", "clock", "micCount"])
+	$(id).addEventListener("input", () => {
+		if (!points[selected] || (selected[0] === "M" && !micNames().includes(selected)))
+			selected = "A";
+		showValues();
+		sceneChanged();
+	});
+$("win").addEventListener("input", () => { showValues(); dirty.map = true; pump(); });
+$("view").addEventListener("input", () => { if (result) { renderMap(); drawRoom(); } });
+$("method").addEventListener("input", () => { dirty.separate = true; pump(); });
+window.addEventListener("resize", drawRoom);
+
+// ---- Moving points ----
+
+function movePoint(name, x, y) {
+	const p = {
+		x: Math.min(ROOM.w - MARGIN, Math.max(MARGIN, x)),
+		y: Math.min(ROOM.h - MARGIN, Math.max(MARGIN, y)),
+	};
+	if (micNames().concat("A", "B").some(n => n !== name && dist(p, points[n]) < MIN_DIST))
+		return;
+	points[name] = p;
+	drawRoom();
+	sceneChanged();
+}
+
+function eventPosition(e) {
+	const r = room.getBoundingClientRect();
+	return {x: (e.clientX - r.left) / r.width * ROOM.w, y: (e.clientY - r.top) / r.height * ROOM.h};
+}
+
+// Some mobile browsers start scrolling despite touch-action: none
+for (const type of ["touchstart", "touchmove"])
+	room.addEventListener(type, e => { if (e.cancelable) e.preventDefault(); }, {passive: false});
+
+room.addEventListener("pointerdown", e => {
+	if (drag)
+		return;
+	const q = eventPosition(e);
+	let hit = null, hitDist = 30 * ROOM.w / room.clientWidth;	// 30 CSS pixels
+	for (const n of micNames().concat("A", "B")) {
+		const d = dist(points[n], q);
+		if (d < hitDist) {
+			hitDist = d;
+			hit = n;
+		}
+	}
+	if (hit)
+		selected = hit;
+	else
+		movePoint(selected, q.x, q.y);
+	drag = {id: e.pointerId, dx: points[selected].x - q.x, dy: points[selected].y - q.y};
+	room.setPointerCapture(e.pointerId);
+	drawRoom();
+});
+room.addEventListener("pointermove", e => {
+	if (!drag || drag.id !== e.pointerId)
+		return;
+	const q = eventPosition(e);
+	movePoint(selected, q.x + drag.dx, q.y + drag.dy);
+});
+for (const type of ["pointerup", "pointercancel"])
+	room.addEventListener(type, e => {
+		if (!drag || drag.id !== e.pointerId)
+			return;
+		drag = null;
+		pump();
+	});
+
+// Keyboard: 1-6, A, B select a point, arrow keys move it
+room.addEventListener("keydown", e => {
+	const name = /^[1-6]$/.test(e.key) ? "M" + e.key : e.key.toUpperCase();
+	if (micNames().concat("A", "B").includes(name)) {
+		selected = name;
+		drawRoom();
+		return;
+	}
+	const step = {ArrowLeft: [-0.05, 0], ArrowRight: [0.05, 0], ArrowUp: [0, -0.05], ArrowDown: [0, 0.05]}[e.key];
+	if (!step)
+		return;
+	e.preventDefault();
+	movePoint(selected, points[selected].x + step[0], points[selected].y + step[1]);
+});
+
+showValues();
+drawRoom();
+pump();
+</script>
+</body>
+</html>
