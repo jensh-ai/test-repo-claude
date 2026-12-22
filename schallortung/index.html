@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schallortung mit vier Mikrofonen</title>
+<style>
+	:root {
+		--bg: #f6f7f9; --fg: #1c1f24; --muted: #5c6370; --card: #fff;
+		--border: #d9dde3; --accent: #2563eb; --on-accent: #fff;
+	}
+	@media (prefers-color-scheme: dark) {
+		:root {
+			--bg: #14161a; --fg: #e6e8eb; --muted: #9aa1ab; --card: #1d2026;
+			--border: #333842; --accent: #60a5fa; --on-accent: #0b1220;
+		}
+	}
+	* { box-sizing: border-box; }
+	body {
+		margin: 0; padding: 16px; background: var(--bg); color: var(--fg);
+		font: 15px/1.5 system-ui, sans-serif;
+	}
+	main { max-width: 720px; margin: 0 auto; }
+	h1 { font-size: 1.3rem; margin: 0 0 4px; }
+	p { margin: 0 0 12px; }
+	.muted { color: var(--muted); font-size: .87rem; }
+	#room {
+		display: block; width: 100%; aspect-ratio: 5 / 4; border-radius: 8px;
+		touch-action: none; user-select: none; -webkit-user-select: none;
+		-webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+		cursor: grab;
+	}
+	#room:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+	.legend { display: flex; align-items: center; gap: 8px; margin: 8px 0 12px; }
+	.legend canvas { flex: 1; height: 10px; min-width: 0; border-radius: 3px; }
+	.found {
+		background: var(--card); border: 1px solid var(--border);
+		border-radius: 8px; padding: 10px 12px; margin-bottom: 16px;
+		font-variant-numeric: tabular-nums;
+	}
+	.slider { margin-bottom: 12px; }
+	.slider label { display: flex; justify-content: space-between; gap: 12px; }
+	.slider output { font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+	input[type=range] { width: 100%; height: 32px; margin: 0; accent-color: var(--accent); }
+	.toggles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 20px; }
+	button {
+		font: inherit; font-size: .9rem; min-height: 44px; padding: 6px 4px;
+		border-radius: 6px; border: 1px solid var(--border);
+		background: var(--card); color: var(--fg); cursor: pointer;
+	}
+	button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+	a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+	<h1>Schallortung mit vier Mikrofonen</h1>
+	<p class="muted">Punkte ziehen, oder antippen und dann auf die Zielstelle tippen. Der Raum ist 5 × 4 m groß.</p>
+
+	<canvas id="room" tabindex="0" role="img" aria-label="Karte des Raums mit Mikrofonen und Stimmen"></canvas>
+	<div class="legend muted">
+		<span>0</span><canvas id="ramp" width="256" height="1" aria-hidden="true"></canvas><span id="rampMax"></span>
+	</div>
+
+	<div class="found" id="found"></div>
+
+	<div class="slider">
+		<label for="width">Unschärfe der Bänder <output id="widthOut" for="width"></output></label>
+		<input type="range" id="width" min="1" max="40" step="1" value="10">
+	</div>
+	<div class="slider">
+		<label for="clock">Taktfehler der Mikrofone <output id="clockOut" for="clock"></output></label>
+		<input type="range" id="clock" min="0" max="1000" step="10" value="20">
+	</div>
+	<div class="toggles">
+		<button id="tMic" aria-pressed="true">Mikrofon 4</button>
+		<button id="tVoice" aria-pressed="true">Stimme B</button>
+		<button id="tLines" aria-pressed="false">Kurven</button>
+	</div>
+
+	<p class="muted">Helligkeit = wie viele Mikrofonpaare einen Ort stützen. Die gestrichelten Ringe findet das Programm selbst. Es kennt nur die Laufzeitdifferenzen und die Zahl der Stimmen, aber nicht, welche Laufzeit zu welcher Stimme gehört. Gerechnet wird mit fertigen Laufzeiten, nicht mit echtem Ton. Hall und Tonhöhe fehlen also noch.</p>
+	<p class="muted"><a href="https://github.com/jensh-ai/test-repo-claude/tree/main/schallortung">Quellcode auf GitHub</a></p>
+</main>
+
+<script>
+"use strict";
+
+const SPEED_OF_SOUND = 343;	// m/s
+const ROOM_W = 5, ROOM_H = 4;	// m
+const MARGIN = 0.2;		// keep the points away from the walls, m
+const MIN_MIC_DIST = 0.4;	// m
+
+// ---- Localization: pure functions, reusable with measured delays ----
+
+function dist(p, q) {
+	return Math.hypot(p.x - q.x, p.y - q.y);
+}
+
+// All microphone pairs as index tuples
+function micPairs(n) {
+	const pairs = [];
+	for (let i = 0; i < n; i++)
+		for (let j = i + 1; j < n; j++)
+			pairs.push([i, j]);
+	return pairs;
+}
+
+// How well does position p match the measured path differences?
+// measured[k] lists the path differences (m) seen by pair k, in no
+// particular order. Result: 0 .. number of pairs.
+function score(p, mics, pairs, measured, width) {
+	const d = mics.map(m => dist(p, m));
+	let sum = 0;
+	for (let k = 0; k < pairs.length; k++) {
+		const diff = d[pairs[k][0]] - d[pairs[k][1]];
+		let best = Infinity;
+		for (const m of measured[k])
+			best = Math.min(best, Math.abs(diff - m));
+		sum += Math.exp(-((best / width) ** 2) / 2);
+	}
+	return sum;
+}
+
+// Coarse grid search, then refinement with a shrinking step
+function findMaximum(mics, pairs, measured, width) {
+	const step = 0.1;
+	const w = Math.max(width, step);	// do not miss narrow peaks
+	const f = (p, s) => score(p, mics, pairs, measured, s);
+	let best = null, bestScore = -1;
+	for (let y = step / 2; y < ROOM_H; y += step) {
+		for (let x = step / 2; x < ROOM_W; x += step) {
+			const s = f({x, y}, w);
+			if (s > bestScore) {
+				bestScore = s;
+				best = {x, y};
+			}
+		}
+	}
+	for (let h = step / 2; h > 0.002; ) {
+		let moved = false;
+		for (const [dx, dy] of [[h, 0], [-h, 0], [0, h], [0, -h], [h, h], [-h, -h], [h, -h], [-h, h]]) {
+			const p = {x: best.x + dx, y: best.y + dy};
+			if (p.x < 0 || p.x > ROOM_W || p.y < 0 || p.y > ROOM_H)
+				continue;
+			const s = f(p, w);
+			if (s > bestScore + 1e-9) {
+				bestScore = s;
+				best = p;
+				moved = true;
+			}
+		}
+		if (!moved)
+			h /= 2;
+	}
+	return best;
+}
+
+// Take the strongest maximum, remove its delays, search again
+function locate(mics, pairs, measured, width, count) {
+	let rest = measured.map(m => m.slice());
+	const found = [];
+	for (let n = 0; n < count; n++) {
+		const p = findMaximum(mics, pairs, rest, width);
+		const own = [];
+		rest = rest.map((list, k) => {
+			const diff = dist(p, mics[pairs[k][0]]) - dist(p, mics[pairs[k][1]]);
+			let nearest = 0;
+			list.forEach((m, i) => {
+				if (Math.abs(m - diff) < Math.abs(list[nearest] - diff))
+					nearest = i;
+			});
+			own.push([list[nearest]]);
+			return list.filter((_, i) => i !== nearest);
+		});
+		// Refit with its own delays only, undisturbed by the other voice
+		found.push(findMaximum(mics, pairs, own, width));
+	}
+	return found;
+}
+
+// ---- Simulation state ----
+
+const points = {
+	M1: {x: 0.5, y: 3.6}, M2: {x: 4.5, y: 3.5},
+	M3: {x: 0.6, y: 0.4}, M4: {x: 4.4, y: 0.5},
+	A: {x: 1.7, y: 2.4}, B: {x: 3.3, y: 1.5},
+};
+// Fixed random clock offset of each microphone, scaled by the slider
+const CLOCK_PATTERN = [0.8, -0.5, -1, 0.6];
+const MIC_NAMES = ["M1", "M2", "M3", "M4"];
+const VOICE_COLORS = {A: "#b9b2ff", B: "#ffab8a"};
+
+const $ = id => document.getElementById(id);
+const room = $("room"), ctx = room.getContext("2d");
+const mapCanvas = document.createElement("canvas");
+mapCanvas.width = 200;
+mapCanvas.height = 160;
+const mapCtx = mapCanvas.getContext("2d");
+const mapImage = mapCtx.createImageData(mapCanvas.width, mapCanvas.height);
+
+let selected = "A", drag = null, framePending = false;
+
+const isOn = id => $(id).getAttribute("aria-pressed") === "true";
+const activeMics = () => isOn("tMic") ? MIC_NAMES : MIC_NAMES.slice(0, 3);
+const activeVoices = () => isOn("tVoice") ? ["A", "B"] : ["A"];
+
+// ---- Drawing ----
+
+const RAMP = [[0, 13, 14, 34], [0.17, 66, 32, 108], [0.35, 146, 44, 110], [0.67, 232, 104, 56], [1, 255, 250, 205]];
+const rampTable = new Uint8ClampedArray(256 * 3);
+for (let i = 0; i < 256; i++) {
+	const v = i / 255;
+	let k = 1;
+	while (RAMP[k][0] < v)
+		k++;
+	const a = RAMP[k - 1], b = RAMP[k], t = (v - a[0]) / (b[0] - a[0]);
+	for (let c = 0; c < 3; c++)
+		rampTable[i * 3 + c] = a[c + 1] + t * (b[c + 1] - a[c + 1]);
+}
+
+function drawLegend() {
+	const c = $("ramp").getContext("2d"), img = c.createImageData(256, 1);
+	for (let i = 0; i < 256; i++) {
+		img.data.set(rampTable.subarray(i * 3, i * 3 + 3), i * 4);
+		img.data[i * 4 + 3] = 255;
+	}
+	c.putImageData(img, 0, 0);
+}
+
+function drawMap(mics, pairs, measured, width) {
+	const w = mapCanvas.width, h = mapCanvas.height, data = mapImage.data;
+	const p = {x: 0, y: 0};
+	for (let iy = 0, o = 0; iy < h; iy++) {
+		p.y = (iy + 0.5) / h * ROOM_H;
+		for (let ix = 0; ix < w; ix++, o += 4) {
+			p.x = (ix + 0.5) / w * ROOM_W;
+			const v = score(p, mics, pairs, measured, width) / pairs.length;
+			const c = Math.round(v * 255) * 3;
+			data[o] = rampTable[c];
+			data[o + 1] = rampTable[c + 1];
+			data[o + 2] = rampTable[c + 2];
+			data[o + 3] = 255;
+		}
+	}
+	mapCtx.putImageData(mapImage, 0, 0);
+	ctx.imageSmoothingEnabled = true;
+	ctx.drawImage(mapCanvas, 0, 0, ROOM_W, ROOM_H);
+}
+
+// Branch of the hyperbola where |p - a| - |p - b| = diff
+function drawHyperbola(a, b, diff) {
+	const d = dist(a, b), ux = (b.x - a.x) / d, uy = (b.y - a.y) / d;
+	const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+	const ha = Math.max(-d / 2, Math.min(d / 2, diff / 2));
+	const hb = Math.max(0.004, Math.sqrt(d * d / 4 - ha * ha));
+	const tMax = Math.asinh(8 / hb);
+	ctx.beginPath();
+	for (let i = 0; i <= 200; i++) {
+		const t = -tMax + 2 * tMax * i / 200;
+		const l = ha * Math.cosh(t), s = hb * Math.sinh(t);
+		ctx.lineTo(cx + ux * l - uy * s, cy + uy * l + ux * s);
+	}
+	ctx.stroke();
+}
+
+function drawMic(name, px) {
+	const p = points[name], r = 13 * px;
+	ctx.beginPath();
+	ctx.rect(p.x - r, p.y - r * 0.85, 2 * r, 1.7 * r);
+	ctx.fillStyle = "#e4e6ea";
+	ctx.fill();
+	ctx.lineWidth = 3 * px;
+	ctx.strokeStyle = name === selected ? "#60a5fa" : "#0d0e22";
+	ctx.stroke();
+	ctx.fillStyle = "#14151f";
+	ctx.font = `600 ${13 * px}px system-ui, sans-serif`;
+	ctx.textAlign = "center";
+	ctx.textBaseline = "middle";
+	ctx.fillText(name, p.x, p.y + px);
+}
+
+// Hollow marker, so that the maximum of the map stays visible
+function drawVoice(name, px) {
+	const p = points[name];
+	ctx.beginPath();
+	ctx.arc(p.x, p.y, 13 * px, 0, 2 * Math.PI);
+	ctx.lineWidth = (name === selected ? 3.5 : 2) * px;
+	ctx.strokeStyle = VOICE_COLORS[name];
+	ctx.stroke();
+	const side = p.x > ROOM_W - 0.6 ? -1 : 1;
+	ctx.font = `700 ${16 * px}px system-ui, sans-serif`;
+	ctx.textAlign = "center";
+	ctx.textBaseline = "middle";
+	ctx.lineWidth = 4 * px;
+	ctx.strokeStyle = "#0d0e22";
+	ctx.lineJoin = "round";
+	ctx.strokeText(name, p.x + side * 31 * px, p.y);
+	ctx.fillStyle = VOICE_COLORS[name];
+	ctx.fillText(name, p.x + side * 31 * px, p.y);
+}
+
+// Position errors with the best assignment of found places to voices
+function matchErrors(found, voices) {
+	const e = (i, j) => dist(found[i], points[voices[j]]);
+	if (voices.length === 1)
+		return [e(0, 0)];
+	const straight = [e(0, 0), e(1, 1)], swapped = [e(1, 0), e(0, 1)];
+	return straight[0] + straight[1] <= swapped[0] + swapped[1] ? straight : swapped;
+}
+
+function draw() {
+	framePending = false;
+	const names = activeMics(), voices = activeVoices();
+	const mics = names.map(n => points[n]), pairs = micPairs(mics.length);
+	const width = $("width").value / 100;
+	const clock = $("clock").value * 1e-6 * SPEED_OF_SOUND;	// as path, m
+	const measured = pairs.map(([i, j]) => voices.map(v =>
+		dist(points[v], mics[i]) - dist(points[v], mics[j]) +
+		clock * (CLOCK_PATTERN[i] - CLOCK_PATTERN[j])));
+
+	const cssW = room.clientWidth, dpr = Math.min(window.devicePixelRatio || 1, 3);
+	const pw = Math.round(cssW * dpr), ph = Math.round(cssW * dpr * ROOM_H / ROOM_W);
+	if (room.width !== pw || room.height !== ph) {
+		room.width = pw;
+		room.height = ph;
+	}
+	// Draw in meters; px is the size of one CSS pixel
+	ctx.setTransform(pw / ROOM_W, 0, 0, pw / ROOM_W, 0, 0);
+	const px = ROOM_W / cssW;
+
+	drawMap(mics, pairs, measured, width);
+	if (isOn("tLines")) {
+		ctx.lineWidth = 1.2 * px;
+		voices.forEach((v, n) => {
+			ctx.strokeStyle = VOICE_COLORS[v];
+			pairs.forEach(([i, j], k) => drawHyperbola(mics[i], mics[j], measured[k][n]));
+		});
+	}
+	names.forEach(n => drawMic(n, px));
+	voices.forEach(v => drawVoice(v, px));
+
+	const found = locate(mics, pairs, measured, width, voices.length);
+	ctx.setLineDash([5 * px, 4 * px]);
+	ctx.lineWidth = 2.5 * px;
+	ctx.strokeStyle = "#fff";
+	for (const p of found) {
+		ctx.beginPath();
+		ctx.arc(p.x, p.y, 21 * px, 0, 2 * Math.PI);
+		ctx.stroke();
+	}
+	ctx.setLineDash([]);
+
+	const text = matchErrors(found, voices)
+		.map((e, i) => `${voices[i]} ${Math.round(e * 100)} cm`).join(" · ");
+	$("found").textContent = "Ortungsfehler: " + text;
+	room.setAttribute("aria-label", "Karte des Raums. Ortungsfehler: " + text);
+	$("rampMax").textContent = `${pairs.length} von ${pairs.length} Paaren`;
+	$("widthOut").textContent = `± ${$("width").value} cm`;
+	$("clockOut").textContent = `bis ± ${$("clock").value} µs = ${(clock * 100).toFixed(1).replace(".", ",")} cm`;
+}
+
+function requestDraw() {
+	if (framePending)
+		return;
+	framePending = true;
+	requestAnimationFrame(draw);
+}
+
+// ---- Input ----
+
+function movePoint(name, x, y) {
+	const p = {
+		x: Math.min(ROOM_W - MARGIN, Math.max(MARGIN, x)),
+		y: Math.min(ROOM_H - MARGIN, Math.max(MARGIN, y)),
+	};
+	if (name[0] === "M" && MIC_NAMES.some(n => n !== name && dist(p, points[n]) < MIN_MIC_DIST))
+		return;
+	points[name] = p;
+	requestDraw();
+}
+
+function eventPosition(e) {
+	const r = room.getBoundingClientRect();
+	return {x: (e.clientX - r.left) / r.width * ROOM_W, y: (e.clientY - r.top) / r.height * ROOM_H};
+}
+
+// Some mobile browsers start scrolling despite touch-action: none
+for (const type of ["touchstart", "touchmove"])
+	room.addEventListener(type, e => { if (e.cancelable) e.preventDefault(); }, {passive: false});
+
+room.addEventListener("pointerdown", e => {
+	if (drag)
+		return;
+	const q = eventPosition(e);
+	let hit = null, hitDist = 30 * ROOM_W / room.clientWidth;	// 30 CSS pixels
+	for (const n of activeMics().concat(activeVoices())) {
+		const d = dist(points[n], q);
+		if (d < hitDist) {
+			hitDist = d;
+			hit = n;
+		}
+	}
+	if (hit)
+		selected = hit;
+	else
+		movePoint(selected, q.x, q.y);
+	drag = {id: e.pointerId, dx: points[selected].x - q.x, dy: points[selected].y - q.y};
+	room.setPointerCapture(e.pointerId);
+	requestDraw();
+});
+room.addEventListener("pointermove", e => {
+	if (!drag || drag.id !== e.pointerId)
+		return;
+	const q = eventPosition(e);
+	movePoint(selected, q.x + drag.dx, q.y + drag.dy);
+});
+for (const type of ["pointerup", "pointercancel"])
+	room.addEventListener(type, e => { if (drag && drag.id === e.pointerId) drag = null; });
+
+// Keyboard: 1-4, A, B select a point, arrow keys move it
+room.addEventListener("keydown", e => {
+	const name = /^[1-4]$/.test(e.key) ? "M" + e.key : e.key.toUpperCase();
+	if (activeMics().concat(activeVoices()).includes(name)) {
+		selected = name;
+		requestDraw();
+		return;
+	}
+	const step = {ArrowLeft: [-0.05, 0], ArrowRight: [0.05, 0], ArrowUp: [0, -0.05], ArrowDown: [0, 0.05]}[e.key];
+	if (!step)
+		return;
+	e.preventDefault();
+	movePoint(selected, points[selected].x + step[0], points[selected].y + step[1]);
+});
+
+for (const id of ["width", "clock"])
+	$(id).addEventListener("input", requestDraw);
+for (const id of ["tMic", "tVoice", "tLines"]) {
+	$(id).addEventListener("click", () => {
+		$(id).setAttribute("aria-pressed", String(!isOn(id)));
+		if (!activeMics().concat(activeVoices()).includes(selected))
+			selected = "A";
+		requestDraw();
+	});
+}
+window.addEventListener("resize", requestDraw);
+
+drawLegend();
+draw();
+</script>
+</body>
+</html>
